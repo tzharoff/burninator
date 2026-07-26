@@ -2,6 +2,10 @@ using System.Collections;
 using System.Net.NetworkInformation;
 using UnityEngine;
 
+// UnityEngine has its own Ping class (a simple ICMP helper for multiplayer server browsers), so
+// the unqualified name is ambiguous here. Alias the BCL one, which gives us reply status codes.
+using SysPing = System.Net.NetworkInformation.Ping;
+
 /// <summary>
 /// ICMP reachability test, run alongside a join attempt.
 ///
@@ -46,7 +50,7 @@ public static class NetProbe
         {
             try
             {
-                using (var ping = new Ping())
+                using (var ping = new SysPing())
                 {
                     var reply = ping.Send(address, 3000);
                     if (reply == null)
