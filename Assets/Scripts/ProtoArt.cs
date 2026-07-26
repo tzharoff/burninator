@@ -222,6 +222,7 @@ public static class ProtoArt
         vol.space = ParticleSystemSimulationSpace.Local;
         vol.x = new ParticleSystem.MinMaxCurve(-0.6f, 0.6f);
         vol.y = new ParticleSystem.MinMaxCurve(-0.3f, 0.9f);
+        vol.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
         var limit = ps.limitVelocityOverLifetime;
         limit.enabled = true;
