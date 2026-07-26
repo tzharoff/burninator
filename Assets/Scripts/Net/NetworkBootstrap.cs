@@ -220,7 +220,13 @@ public class NetworkBootstrap : MonoBehaviour
         intendServer = true;
         ArenaBootstrap.SuppressLocalPlayer = true;
         EnsureArena();                                  // must exist before the player object spawns
-        transport.SetConnectionData("0.0.0.0", port);
+
+        // Advertise our own overlay address but LISTEN on every interface. Using the explicit
+        // three-argument overload removes any ambiguity about which NIC the socket binds to -
+        // the mesh-VPN adapter has to be included or a remote join never lands.
+        string advertise = NetDiagnostics.BestAddress() ?? "0.0.0.0";
+        transport.SetConnectionData(advertise, port, "0.0.0.0");
+        NetLog.Info("Listening on 0.0.0.0:" + port + " (advertising " + advertise + ")");
 
         if (nm.StartHost())
         {
@@ -245,6 +251,11 @@ public class NetworkBootstrap : MonoBehaviour
         NetLog.Reset();
         NetLog.Info("JOIN pressed. Target " + joinAddress + ":" + port);
         LogLocalAddresses();
+        WarnAboutSuspiciousAddress(joinAddress);
+
+        // Runs alongside the connect attempt. Tells us whether a timeout means "unreachable"
+        // or "reachable but nothing is listening" - two very different problems.
+        StartCoroutine(NetProbe.PingAndReport(joinAddress, port));
 
         intendOnline = true;
         intendServer = false;
@@ -311,6 +322,42 @@ public class NetworkBootstrap : MonoBehaviour
     void EnsureArena()
     {
         if (ArenaBootstrap.Instance != null) ArenaBootstrap.Instance.EnsureBuilt();
+    }
+
+    /// <summary>Catch addresses that are typo-shaped before spending 15 seconds finding out.</summary>
+    void WarnAboutSuspiciousAddress(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address)) { NetLog.Error("Target address is empty."); return; }
+
+        var parts = address.Split('.');
+        if (parts.Length != 4 || System.Array.Exists(parts, p => !int.TryParse(p, out _)))
+        {
+            NetLog.Warn("Target does not look like an IPv4 address: '" + address + "'");
+            return;
+        }
+
+        int a = int.Parse(parts[0]), b = int.Parse(parts[1]), d = int.Parse(parts[3]);
+
+        if (d == 0)
+            NetLog.Warn("Target ends in .0, which is unusual for a host address. Worth "
+                      + "double-checking you were not sent a network address by mistake.");
+
+        // Is this even a mesh-VPN address?
+        if (!(a == 100 && b >= 64 && b <= 127) && a != 25 && a != 26 && a != 127)
+        {
+            if (a == 192 || a == 10 || (a == 172 && b >= 16 && b <= 31))
+                NetLog.Warn("Target is a private LAN address. That only works if you are on the "
+                          + "same physical network as the host.");
+            else
+                NetLog.Warn("Target is not a Tailscale/ZeroTier/Radmin address. If this came from "
+                          + "'what is my IP' it is the host's router and will never answer.");
+        }
+
+        // Same-machine sanity check.
+        foreach (var e in NetDiagnostics.LocalAddresses())
+            if (e.address == address)
+                NetLog.Warn("That is THIS machine's own address. To test locally use 127.0.0.1, "
+                          + "and make sure the other instance is the one hosting.");
     }
 
     void LogLocalAddresses()

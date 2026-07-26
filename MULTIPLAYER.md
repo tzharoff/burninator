@@ -87,6 +87,11 @@ it. Hands out `26.x.x.x` addresses. If you just want this working tonight with z
 > one-directional** — he can reach your PC, you cannot reach his. Fine while you're always the
 > host; if he wants to host, he has to share his machine back to you.
 >
+> You can tell which method is in play from the hostname: a shared device shows up as something
+> like `device-of-shared-to-user`, whereas a device on your own tailnet keeps its real machine name.
+> If you plan to swap who hosts, use method A instead — otherwise you will get a working connection
+> in one direction and an inexplicable timeout in the other.
+>
 > **Either way, both of you need Tailscale actually running and showing Connected.** Verify with
 > `tailscale ping <his-machine-name>` from a terminal, or just check that his machine appears in
 > your Tailscale device list with a green dot.
@@ -179,6 +184,31 @@ Ordered by how likely I think each one is.
 cursor unconditionally, including on a client where the arena is built *before* connecting — so the
 Connecting screen appeared with no usable mouse and Cancel could not be clicked. It looked exactly
 like a hang. The cursor is now only grabbed when a controllable rig actually exists.
+
+**0b. ICMP works but the game times out → the HOST's firewall.** Confirmed case: `tailscale ping`
+returned `pong ... in 59ms`, so the machine was reachable, but the join still timed out. That
+combination means the network is fine and UDP on the game port is being dropped.
+
+Windows only prompts once to allow an app through the firewall, and it defaults to **Private
+networks only** — but a mesh-VPN adapter is usually classified **Public**, so allowing only Private
+silently blocks exactly this traffic.
+
+On the **host** machine, run PowerShell as Administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName "Burninator UDP 7777" -Direction Inbound `
+  -Protocol UDP -LocalPort 7777 -Action Allow -Profile Any
+```
+
+`-Profile Any` is the important part — it covers Public as well as Private. To undo it later:
+`Remove-NetFirewallRule -DisplayName "Burninator UDP 7777"`.
+
+Or via the GUI: *Windows Security → Firewall & network protection → Allow an app through firewall*,
+find **Unity Editor** (if hosting from the editor) or your built exe, and tick **both** Private and
+Public.
+
+Also have the host press **F9** and confirm the log says `OnServerStarted - host is listening.`
+If that line is missing, they never actually started hosting.
 
 **1. "Network prefabs are missing."** You skipped the bake step, or moved a script and invalidated
 the prefabs. Re-run **Burninator → Bake Network Prefabs** — but read 4b first if you are sharing
