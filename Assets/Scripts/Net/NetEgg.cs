@@ -46,6 +46,10 @@ public class NetEgg : NetworkBehaviour
             egg.netRemote = true;
             egg.incubationDuration = netIncubation.Value;
             netIncubation.OnValueChanged += (_, v) => egg.incubationDuration = v;
+
+            // First replicated egg is the proof that host -> client spawning works at all.
+            if (EggController.Active.Count <= 1)
+                NetLog.Info("First egg received from the host - replication is working.");
         }
     }
 

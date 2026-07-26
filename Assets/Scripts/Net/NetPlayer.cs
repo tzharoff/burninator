@@ -25,17 +25,20 @@ public class NetPlayer : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        NetLog.Info("NetPlayer spawned  owner=" + OwnerClientId + "  IsOwner=" + IsOwner
+                  + "  IsServer=" + IsServer);
+
         var boot = ArenaBootstrap.Instance;
         if (boot == null)
         {
-            Debug.LogError("[Burninator] NetPlayer spawned with no ArenaBootstrap. Arena not built yet?");
+            NetLog.Error("NetPlayer spawned with no ArenaBootstrap - the arena was not built first.");
             return;
         }
 
         transform.position = boot.PlayerSpawnPosition((int)OwnerClientId);
 
-        if (IsOwner) BuildLocalRig(boot);
-        else BuildRemoteBody(boot);
+        if (IsOwner) { BuildLocalRig(boot); NetLog.Info("Built LOCAL player rig."); }
+        else { BuildRemoteBody(boot); NetLog.Info("Built REMOTE avatar for the other player."); }
 
         netHealth.OnValueChanged += OnHealthReplicated;
 
@@ -55,6 +58,9 @@ public class NetPlayer : NetworkBehaviour
 
         grenades = GetComponent<GrenadeThrower>();
         health.isLocalPlayer = true;
+
+        // Now that a controllable rig exists, take the mouse.
+        FirstPersonController.LockCursor(true);
 
         // Grenades always go through the network layer so both machines see the same one.
         if (grenades != null) grenades.networkThrowHandler = RequestThrow;

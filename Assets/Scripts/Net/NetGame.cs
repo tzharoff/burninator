@@ -46,6 +46,7 @@ public class NetGame : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        NetLog.Info("NetGame spawned  IsServer=" + IsServer + ". Match state will now replicate.");
         Attach();
         ArenaBootstrap.OnArenaBuilt += Attach;
         snapshot.OnValueChanged += OnSnapshot;

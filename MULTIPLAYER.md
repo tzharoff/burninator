@@ -62,9 +62,34 @@ worry about, no device cap. One of you creates a network with a name and passwor
 it. Hands out `26.x.x.x` addresses. If you just want this working tonight with zero fuss, use this.
 
 **Tailscale — free on the Personal plan.** The paid tiers are for businesses; Personal covers up to
-6 users with unlimited personal devices and doesn't expire. Sign in **with the same account or
-accept a share invite** — you have to actually be on the same tailnet, installing it separately
-isn't enough. Hands out `100.x.y.z` addresses.
+6 users with unlimited personal devices and doesn't expire. Hands out `100.x.y.z` addresses.
+
+> #### Installing it on both machines is NOT enough
+>
+> Tailscale networks are per-account. Two separate installs are two separate private networks that
+> cannot see each other. You have to explicitly link them, and there are two ways:
+>
+> **A — Invite him to your tailnet** (best if you'll take turns hosting)
+> 1. Go to [login.tailscale.com/admin/users](https://login.tailscale.com/admin/users)
+> 2. **Invite external users** → enter his email, or generate a link
+> 3. Send him the link; he clicks it and accepts
+> 4. Done — you're on one network, either of you can host
+>
+> Invites expire after 30 days if unused. The free Personal plan allows up to 6 users, so this
+> costs nothing.
+>
+> **B — Share just your PC** (more locked down)
+> 1. Go to [login.tailscale.com/admin/machines](https://login.tailscale.com/admin/machines)
+> 2. Find your gaming PC → **⋯** menu → **Share**
+> 3. Send him the share link; he accepts, and your machine shows up in his device list
+>
+> He gets access to that one machine and nothing else on your network. **But sharing is
+> one-directional** — he can reach your PC, you cannot reach his. Fine while you're always the
+> host; if he wants to host, he has to share his machine back to you.
+>
+> **Either way, both of you need Tailscale actually running and showing Connected.** Verify with
+> `tailscale ping <his-machine-name>` from a terminal, or just check that his machine appears in
+> your Tailscale device list with a green dot.
 
 **ZeroTier — free tier, cross-platform.** Use this instead of Radmin if either of you is on Mac or
 Linux. One of you creates a network, the other joins by network ID, and you approve them in the web
@@ -129,10 +154,35 @@ one-way dependency mechanically.
 
 ## 4. When it misbehaves — check these first
 
+**Press `F9` for the connection log.** It appears automatically while connecting and after any
+failure, and there's a **Copy log** button that puts the whole thing on your clipboard. This works
+in a build, where there is no Unity console — which matters, because the person who cannot connect
+is usually the one running the build.
+
+The log tells you which stage you reached:
+
+| Last line you see | What it means |
+|---|---|
+| `Prefabs player=False ...` | You never baked. Run **Burninator → Bake Network Prefabs**. |
+| `StartClient returned true` then silence | Packets are leaving but nothing answers. Address, firewall or NAT — not a code problem. |
+| `OnClientConnected` then silence | Transport is fine; something in the netcode is failing. Prefab hash mismatch is the prime suspect (see 4b). |
+| `NetPlayer spawned ... Built LOCAL player rig` | You're in. Anything broken past this point is gameplay, not connection. |
+| `First egg received from the host` | Host→client replication is confirmed working. |
+
+Connection now gives up after 15 seconds (`Connect Timeout Seconds` on `NetworkBootstrap`) instead
+of sitting there indefinitely. NGO's own verbose logging is on by default via
+`Verbose Netcode Logging`; turn it off once things work, it's noisy.
+
 Ordered by how likely I think each one is.
 
+**0. Mouse disappears on the join screen.** *Fixed.* `ArenaBootstrap.Build()` used to lock the
+cursor unconditionally, including on a client where the arena is built *before* connecting — so the
+Connecting screen appeared with no usable mouse and Cancel could not be clicked. It looked exactly
+like a hang. The cursor is now only grabbed when a controllable rig actually exists.
+
 **1. "Network prefabs are missing."** You skipped the bake step, or moved a script and invalidated
-the prefabs. Re-run **Burninator → Bake Network Prefabs**.
+the prefabs. Re-run **Burninator → Bake Network Prefabs** — but read 4b first if you are sharing
+via git.
 
 **2. Client connects but sees an empty arena.** The most likely real bug. Egg and creature spawns
 are host-only, so if the client believes it's the server it either spawns duplicates or nothing
@@ -162,6 +212,39 @@ defensively construct `NetworkConfig` if it's null. If NGO 2.x doesn't like bein
 **8. NGO 2.x API drift.** I wrote against `AddNetworkPrefab`, `NetworkVariable<T>` with explicit
 read/write permissions, `[ServerRpc]`/`[ClientRpc]`, and `OnIsServerAuthoritative()`. All are
 stable 2.x API, but if your installed version differs the compile errors will point straight at them.
+
+---
+
+## 4b. Sharing the project over git — READ THIS
+
+If your buddy has Unity and pulls the repo rather than running a build, there is one rule:
+
+> ### Only ONE of you ever runs "Bake Network Prefabs". Commit the result.
+>
+> NGO identifies objects across machines by `GlobalObjectIdHash`, which is derived from the
+> prefab's **asset GUID** — the one stored in the `.meta` file. Baking regenerates those files with
+> **new GUIDs**. So if you both bake independently, your `NetEgg.prefab.meta` and his will disagree,
+> the hashes will not match, and spawns will be rejected. You will connect fine and then see
+> nothing replicate, which is a genuinely confusing failure to debug.
+>
+> Bake once, commit `Assets/Resources/BurninatorNet/` **including the `.meta` files**, and have him
+> pull. He should never touch the bake menu unless you both re-pull afterwards.
+
+The current GUIDs, so you can confirm you're in sync (`grep guid Assets/Resources/BurninatorNet/*.meta`):
+
+```
+NetCreature  e97f37c6b996b1640a110f71c68d0545
+NetEgg       bce9d18dee3fcf644aaeae0a72029934
+NetGame      6f9a0435bebc6f843bcfb15bf4c8beee
+NetGrenade   2c0e40dfe8e865645bd317390e3fcee1
+NetPlayer    83f71d86a5fcf83479a4c0cb69ef786f
+```
+
+If those five strings differ between your machines, that is your bug. Re-sync before debugging
+anything else.
+
+`.gitignore` already excludes `Library/`, `Temp/`, `Builds/` and the IDE files, so the repo stays
+small. Everything under `Assets/` and `ProjectSettings/` is tracked and should be.
 
 ---
 

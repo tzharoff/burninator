@@ -21,6 +21,17 @@ public class NetworkBootstrap : MonoBehaviour
     [Tooltip("Address a joining client dials. Your host's Tailscale/ZeroTier IP goes here.")]
     public string joinAddress = "127.0.0.1";
 
+    [Header("Diagnostics")]
+    [Tooltip("Give up and report after this many seconds of trying to connect, instead of sitting " +
+             "on the Connecting screen indefinitely.")]
+    public float connectTimeoutSeconds = 15f;
+
+    [Tooltip("Turn on NGO's own verbose logging. Very noisy, very useful.")]
+    public bool verboseNetcodeLogging = true;
+
+    [Tooltip("Key that toggles the on-screen connection log.")]
+    public KeyCode logToggleKey = KeyCode.F9;
+
     public static NetworkBootstrap Instance { get; private set; }
     public Screen State { get; private set; } = Screen.Menu;
     public string LastError { get; private set; } = "";
@@ -90,6 +101,8 @@ public class NetworkBootstrap : MonoBehaviour
         menuCamera.depth = -50f;
     }
 
+    bool showLog;
+
     void Update()
     {
         // Hand over the moment the player rig's camera exists.
@@ -97,6 +110,30 @@ public class NetworkBootstrap : MonoBehaviour
         {
             Destroy(menuCamera.gameObject);
             menuCamera = null;
+        }
+
+        if (Input.GetKeyDown(logToggleKey)) showLog = !showLog;
+
+        // Do not sit on "Connecting" forever. Surface a diagnosis instead.
+        if (State == Screen.Connecting && connectTimeoutSeconds > 0f)
+        {
+            float waited = Time.realtimeSinceStartup - connectStartedAt;
+            if (waited >= connectTimeoutSeconds)
+            {
+                NetLog.Error(string.Format("Timed out after {0:0}s with no reply from {1}:{2}.",
+                                           waited, joinAddress, port));
+                NetLog.Error("Nothing came back at all, which means the packets are not reaching a "
+                           + "listening host. In order of likelihood: wrong address, host firewall, "
+                           + "host not actually hosting, or NAT with no port forward.");
+
+                if (nm != null && (nm.IsClient || nm.IsServer)) nm.Shutdown();
+                intendOnline = intendServer = false;
+                ArenaBootstrap.SuppressLocalPlayer = false;
+
+                Fail("No reply from " + joinAddress + ":" + port + " after "
+                   + Mathf.RoundToInt(waited) + "s.\nPress " + logToggleKey + " for the full log.");
+                showLog = true;
+            }
         }
     }
 
@@ -114,10 +151,20 @@ public class NetworkBootstrap : MonoBehaviour
         DontDestroyOnLoad(go);
 
         nm = go.AddComponent<NetworkManager>();
-        if (nm.NetworkConfig == null) nm.NetworkConfig = new NetworkConfig();
+
+        if (nm.NetworkConfig == null)
+        {
+            NetLog.Warn("NetworkConfig was null after AddComponent - constructing one by hand.");
+            nm.NetworkConfig = new NetworkConfig();
+        }
 
         transport = go.AddComponent<UnityTransport>();
         nm.NetworkConfig.NetworkTransport = transport;
+
+        if (verboseNetcodeLogging) nm.LogLevel = LogLevel.Developer;
+
+        NetLog.Info("NetworkManager built. transport=" + transport.GetType().Name
+                    + "  logLevel=" + nm.LogLevel);
 
         // The arena is deterministic and built locally on both machines, so there is no scene to
         // synchronise - only the spawned objects matter.
@@ -126,6 +173,8 @@ public class NetworkBootstrap : MonoBehaviour
 
         nm.OnClientConnectedCallback += OnClientConnected;
         nm.OnClientDisconnectCallback += OnClientDisconnected;
+        nm.OnServerStarted += () => NetLog.Info("OnServerStarted - host is listening.");
+        nm.OnTransportFailure += () => NetLog.Error("OnTransportFailure - the UDP transport died.");
     }
 
     void LoadPrefabs()
@@ -138,6 +187,10 @@ public class NetworkBootstrap : MonoBehaviour
 
         prefabsOk = playerPrefab != null && eggPrefab != null && creaturePrefab != null
                     && grenadePrefab != null && gamePrefab != null;
+
+        NetLog.Info(string.Format("Prefabs  player={0} egg={1} creature={2} grenade={3} game={4}",
+                                  playerPrefab != null, eggPrefab != null, creaturePrefab != null,
+                                  grenadePrefab != null, gamePrefab != null));
 
         if (!prefabsOk)
         {
@@ -158,6 +211,10 @@ public class NetworkBootstrap : MonoBehaviour
     public void StartHost()
     {
         if (!Ready()) return;
+
+        NetLog.Reset();
+        NetLog.Info("HOST pressed. Listening on 0.0.0.0:" + port);
+        LogLocalAddresses();
 
         intendOnline = true;
         intendServer = true;
@@ -185,15 +242,28 @@ public class NetworkBootstrap : MonoBehaviour
     {
         if (!Ready()) return;
 
+        NetLog.Reset();
+        NetLog.Info("JOIN pressed. Target " + joinAddress + ":" + port);
+        LogLocalAddresses();
+
         intendOnline = true;
         intendServer = false;
         ArenaBootstrap.SuppressLocalPlayer = true;
+
         EnsureArena();
+        NetLog.Info("Arena built locally (client). Eggs will arrive from the host.");
+
         transport.SetConnectionData(joinAddress, port);
+        NetLog.Info("Transport configured. Calling StartClient...");
 
         connectStartedAt = Time.realtimeSinceStartup;
 
-        if (nm.StartClient()) State = Screen.Connecting;
+        if (nm.StartClient())
+        {
+            State = Screen.Connecting;
+            NetLog.Info("StartClient returned true. Waiting for the host to answer. "
+                      + "Silence from here means packets are not arriving - address, firewall or NAT.");
+        }
         else
         {
             intendOnline = intendServer = false;
@@ -243,13 +313,36 @@ public class NetworkBootstrap : MonoBehaviour
         if (ArenaBootstrap.Instance != null) ArenaBootstrap.Instance.EnsureBuilt();
     }
 
+    void LogLocalAddresses()
+    {
+        foreach (var e in NetDiagnostics.LocalAddresses(true))
+            NetLog.Info("  local address " + e.address + "  (" + e.kind + ", " + e.adapter + ")");
+
+        string best = NetDiagnostics.BestAddress();
+        if (string.IsNullOrEmpty(best))
+            NetLog.Warn("  no mesh-VPN address on this machine - if you are hosting over the "
+                      + "internet, your buddy has nothing reachable to dial.");
+        else
+            NetLog.Info("  best address to hand out: " + best);
+    }
+
     void OnClientConnected(ulong clientId)
     {
-        if (nm.IsClient && clientId == nm.LocalClientId) State = Screen.InSession;
+        NetLog.Info("OnClientConnected  id=" + clientId
+                  + "  (local=" + (nm != null ? nm.LocalClientId : 0) + ")");
+
+        if (nm.IsClient && clientId == nm.LocalClientId)
+        {
+            State = Screen.InSession;
+            NetLog.Info("Connected. Waiting for the host to spawn our player object.");
+        }
     }
 
     void OnClientDisconnected(ulong clientId)
     {
+        NetLog.Warn("OnClientDisconnected  id=" + clientId
+                  + "  reason='" + (nm != null ? nm.DisconnectReason : "") + "'");
+
         if (!nm.IsClient || clientId != nm.LocalClientId) return;
 
         string reason = nm.DisconnectReason;
@@ -332,17 +425,79 @@ public class NetworkBootstrap : MonoBehaviour
     Rect windowRect = new Rect(0f, 0f, 500f, 320f);
     Texture2D px;
 
-    void OnGUI()
+    void EnsurePixel()
     {
-        if (State == Screen.InSession) { DrawSessionBadge(); return; }
+        if (px != null) return;
+        px = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+        px.SetPixel(0, 0, Color.white);
+        px.Apply();
+    }
 
-        if (px == null)
+    Vector2 logScroll;
+
+    /// <summary>
+    /// The connection log, drawn on screen. Essential because the person who cannot connect is
+    /// usually running a build, where there is no Unity console to read.
+    /// </summary>
+    void DrawLogOverlay()
+    {
+        float w = Mathf.Min(880f, UnityEngine.Screen.width - 40f);
+        float h = Mathf.Min(340f, UnityEngine.Screen.height * 0.45f);
+        float x = UnityEngine.Screen.width * 0.5f - w * 0.5f;
+        float y = UnityEngine.Screen.height - h - 20f;
+
+        GUI.color = new Color(0.03f, 0.03f, 0.04f, 0.94f);
+        GUI.DrawTexture(new Rect(x, y, w, h), px);
+        GUI.color = Color.white;
+
+        GUILayout.BeginArea(new Rect(x + 10f, y + 8f, w - 20f, h - 16f));
+
+        GUILayout.BeginHorizontal();
+        var title = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold };
+        title.normal.textColor = new Color(0.6f, 0.85f, 1f);
+        GUILayout.Label("CONNECTION LOG   (" + logToggleKey + " to hide)", title);
+
+        if (GUILayout.Button("Copy log", GUILayout.Width(90f)))
         {
-            px = new Texture2D(1, 1, TextureFormat.RGBA32, false);
-            px.SetPixel(0, 0, Color.white);
-            px.Apply();
+            GUIUtility.systemCopyBuffer = NetLog.Dump();
+            NetLog.Info("Log copied to clipboard.");
+        }
+        GUILayout.EndHorizontal();
+
+        logScroll = GUILayout.BeginScrollView(logScroll);
+
+        var line = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
+        var all = NetLog.Entries;
+        for (int i = 0; i < all.Count; i++)
+        {
+            line.normal.textColor = NetLog.ColorFor(all[i].level);
+            GUILayout.Label(string.Format("{0,6:0.00}s  {1}", all[i].time, all[i].message), line);
         }
 
+        GUILayout.EndScrollView();
+        GUILayout.EndArea();
+    }
+
+    void OnGUI()
+    {
+        EnsurePixel();
+
+        // Auto-show while connecting or after a failure; otherwise honour the toggle key.
+        bool wantLog = showLog || State == Screen.Connecting || State == Screen.Failed;
+
+        if (State == Screen.InSession)
+        {
+            DrawSessionBadge();
+            if (showLog) DrawLogOverlay();
+            return;
+        }
+
+        DrawMenu(wantLog);
+        if (wantLog) DrawLogOverlay();
+    }
+
+    void DrawMenu(bool logVisible)
+    {
         float sw = UnityEngine.Screen.width, sh = UnityEngine.Screen.height;
         GUI.color = new Color(0.02f, 0.02f, 0.03f, 0.9f);
         GUI.DrawTexture(new Rect(0, 0, sw, sh), px);
@@ -352,7 +507,9 @@ public class NetworkBootstrap : MonoBehaviour
         // address helper is expanded.
         windowRect.height = MeasureMenuHeight();
         windowRect.x = sw * 0.5f - windowRect.width * 0.5f;
-        windowRect.y = Mathf.Max(10f, sh * 0.5f - windowRect.height * 0.5f);
+
+        // Sit near the top when the log is on screen, so the two panels never overlap.
+        windowRect.y = logVisible ? 20f : Mathf.Max(10f, sh * 0.5f - windowRect.height * 0.5f);
 
         GUI.color = new Color(0.08f, 0.08f, 0.1f, 0.98f);
         GUI.DrawTexture(windowRect, px);

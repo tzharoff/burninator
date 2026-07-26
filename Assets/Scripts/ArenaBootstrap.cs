@@ -293,7 +293,11 @@ public class ArenaBootstrap : MonoBehaviour
             AttachLocalPlayer(playerGo.transform, flamer, health);
         }
 
-        FirstPersonController.LockCursor(true);
+        // Only grab the mouse when there is actually a local player to control. Online the rig
+        // arrives later via NetPlayer, and locking here would steal the cursor while the join
+        // screen is still up - making Cancel unclickable and looking exactly like a hang.
+        if (!SuppressLocalPlayer) FirstPersonController.LockCursor(true);
+
         OnArenaBuilt?.Invoke();
     }
 
