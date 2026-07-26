@@ -1,0 +1,59 @@
+# Unity-generated folders
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Unity-generated files
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Crash reports
+sysinfo.txt
+
+# Visual Studio / Rider / IDE-generated files
+/.vs/
+/.idea/
+/.vscode/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.tmp
+*.unityproj
+*.consulo
+
+# Gradle cache
+.gradle/
+
+# Unity build artifacts
+*.apk
+*.aab
+*.app
+*.unitypackage
+
+# Addressables build data
+/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
+/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# Auto-generated test scene
+/[Aa]ssets/[Ss]treamingAssets/UnityServicesProjectConfiguration.json
+/[Aa]ssets/[Ss]treamingAssets/UnityServicesProjectConfiguration.json.meta
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

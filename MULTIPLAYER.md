@@ -1,0 +1,193 @@
+# Co-op setup — Burn Before They Hatch
+
+Two-player co-op over Netcode for GameObjects, host-authoritative, connecting by direct IP.
+
+**Read section 4 before you start debugging.** This layer was written without a compiler or two
+running instances to test against, so treat it as a scaffold that needs a shakedown pass rather
+than a finished feature.
+
+---
+
+## 1. One-time setup
+
+**1. Let the package install.** `com.unity.netcode.gameobjects` version `2.0.0` is in
+`Packages/manifest.json`. Open the project and let Unity resolve it. If you get a package
+resolution error, delete that line and install it from **Window → Package Manager → Unity Registry
+→ Netcode for GameObjects → Install** — that guarantees a version valid for your editor.
+
+> **NGO needs two built-in modules this project didn't originally include.** `Physics 2D` (its
+> `NetworkRigidBodyBase` references `Rigidbody2D`) and `Animation` (its `NetworkAnimator`
+> references `Animator`). Both are now in the manifest as `com.unity.modules.physics2d` and
+> `com.unity.modules.animation`. If you ever see `error CS1069: The type name 'X' could not be
+> found in the namespace 'UnityEngine'`, that's a stripped built-in module — the error message
+> names the package to re-enable, and you add it as `com.unity.modules.<name>` in the manifest.
+> Nothing in the game itself uses 2D physics or animation; they're purely NGO's compile-time
+> dependencies.
+
+**2. Bake the network prefabs.** In the menu bar: **Burninator → Bake Network Prefabs**.
+
+This creates five prefabs in `Assets/Resources/BurninatorNet/`. You must do this before the first
+run and again if you ever move or rename the networked scripts. **Burninator → Check Multiplayer
+Setup** verifies they exist.
+
+Why this step exists: the prototype builds everything procedurally at runtime, but NGO identifies
+objects across machines by a hash derived from a prefab *asset* on disk. The baker bridges the two
+by creating tiny prefabs carrying only the network components — all the visuals are still grown at
+runtime in `Awake` on both machines.
+
+**3. Press Play.** You now get a menu with **Host**, **Join**, and **Single player**.
+
+---
+
+## 2. Connecting to your buddy
+
+> ### Your public IP will not work
+>
+> The address from *whatismyipaddress.com* (e.g. `73.11.193.128`) is your **router**, not your PC.
+> When your buddy sends a packet there, your router receives it, finds no NAT table entry saying
+> which machine on your LAN asked for it, and drops it. Unity never sees a thing, so the client
+> just sits on "Connecting..." until it times out with nothing useful to report.
+>
+> This is the single most common way this fails. The game now shows you which of your addresses
+> are actually dialable — on the menu, expand **"Which address do I send him?"**. A green
+> `SEND THIS ONE` entry is what you want.
+
+Direct IP, so you need to be reachable. The path I'd recommend, in order:
+
+All three of these are **free** for two people. Pick one, install it on both machines, and the game
+will show you the address to send.
+
+**Radmin VPN — free, no account limits, made for exactly this.** Windows only, no signup tier to
+worry about, no device cap. One of you creates a network with a name and password, the other joins
+it. Hands out `26.x.x.x` addresses. If you just want this working tonight with zero fuss, use this.
+
+**Tailscale — free on the Personal plan.** The paid tiers are for businesses; Personal covers up to
+6 users with unlimited personal devices and doesn't expire. Sign in **with the same account or
+accept a share invite** — you have to actually be on the same tailnet, installing it separately
+isn't enough. Hands out `100.x.y.z` addresses.
+
+**ZeroTier — free tier, cross-platform.** Use this instead of Radmin if either of you is on Mac or
+Linux. One of you creates a network, the other joins by network ID, and you approve them in the web
+console.
+
+Whichever you pick, click **Host**, then read the green `SEND THIS ONE` address off the menu (or off
+the top of the screen while waiting) and send that. The game recognises Tailscale, ZeroTier, Radmin,
+Hamachi, NetBird, SoftEther and WireGuard adapters, and also recognises their address ranges in case
+the adapter has been renamed.
+
+**Windows Firewall.** The first time you host, Windows will ask whether to allow the app on the
+network. Tick **both** Private and Public — Tailscale's adapter is often classified as Public, and
+allowing only Private silently blocks your buddy. If you dismissed that prompt already, fix it in
+*Windows Security → Firewall & network protection → Allow an app through firewall*.
+
+**Same LAN.** If you're in the same building, just use the host's local IP (`ipconfig` on Windows,
+usually `192.168.x.x`). Nothing else needed.
+
+**Port forwarding.** Forward UDP `7777` to the host machine and give out your public IP. Works, but
+needs router access and breaks when your ISP rotates your address.
+
+Both machines must use the same port. The default is `7777`.
+
+---
+
+## 3. How it's wired
+
+**The arena is not networked.** Floor, walls, crates, lighting, fuel station and spawn points are
+identical deterministic geometry, so both machines build their own copy locally. Only things that
+move or change state cross the wire. This keeps bandwidth tiny and sidesteps scene synchronisation
+entirely (`EnableSceneManagement = false`).
+
+**Authority split:**
+
+| Thing | Who decides | How it replicates |
+|---|---|---|
+| Your movement and aim | You (owner) | `ClientNetworkTransform` |
+| Your health | Host | `NetworkVariable`, mirrored back to you |
+| Your fuel | You, locally | Not replicated — it's your HUD only |
+| Flame damage | Host | Client sends (firing, origin, direction); host runs the same cone test |
+| Eggs | Host | Burn state at 15 Hz; the incubation clock runs locally on both from one duration |
+| Creatures | Host | Server-authoritative `NetworkTransform` + burn state |
+| Grenades | Host | Host owns the physics; blast VFX fire everywhere by RPC |
+| Match state | Host | One snapshot struct at 10 Hz |
+
+**Co-op rule changes.** One death no longer ends the run — the match is lost only when *both*
+players are down. Creatures re-target the nearest living player every 0.4 s and give up on downed
+ones. Eggs won't spawn within 7 m of *either* player. Grenades hurt players by default, including
+your buddy, which is either the best or worst part of this build depending on your friendship.
+
+**Restart** is host-only (`R`). Online it does a soft reset — despawn everything networked, zero
+the counters, respawn both players — rather than rebuilding the arena, which would fight NGO's
+object lifetimes.
+
+**The deletable-multiplayer rule.** Nothing outside `Assets/Scripts/Net/` references
+`Unity.Netcode`. Gameplay talks to the network only through `NetState.IsServer`, which returns
+`true` when nothing is running. Delete the `Net` folder and the `Resources/BurninatorNet` folder
+and you're back to the working single-player prototype with no other edits. I verified this
+one-way dependency mechanically.
+
+---
+
+## 4. When it misbehaves — check these first
+
+Ordered by how likely I think each one is.
+
+**1. "Network prefabs are missing."** You skipped the bake step, or moved a script and invalidated
+the prefabs. Re-run **Burninator → Bake Network Prefabs**.
+
+**2. Client connects but sees an empty arena.** The most likely real bug. Egg and creature spawns
+are host-only, so if the client believes it's the server it either spawns duplicates or nothing
+lands. Check `NetState.IsServer` on the client — the `intendOnline`/`intendServer` flags in
+`NetworkBootstrap` exist specifically to cover the window between building the arena and
+`StartClient()` returning, and that ordering is the fiddliest part of this layer.
+
+**3. `GlobalObjectIdHash` / "prefab not registered" errors.** Both machines must load the *same*
+prefab assets. If you baked on one machine and sent a build to your buddy, rebuild after baking.
+The registration order in `LoadPrefabs()` must also match — it's deterministic, but worth checking
+if hashes disagree.
+
+**4. Two AudioListeners.** If the remote player somehow gets a full rig instead of the avatar,
+`NetPlayer.BuildRemoteBody` isn't being taken. Check `IsOwner` at spawn time.
+
+**5. Creature jitter.** Their `CharacterController` is disabled on clients so `NetworkTransform`
+can drive them. If one slips through enabled, they'll fight and vibrate.
+
+**6. Grenades detonating twice.** Damage is host-only (`NetState.IsServer` gate in `Grenade.Update`).
+If a client applies damage too, that gate isn't holding.
+
+**7. `NetworkConfig` null reference on startup.** I create `NetworkManager` at runtime and
+defensively construct `NetworkConfig` if it's null. If NGO 2.x doesn't like being added via
+`AddComponent`, the fix is to put a NetworkManager GameObject in the scene instead and have
+`NetworkBootstrap` find it rather than build it.
+
+**8. NGO 2.x API drift.** I wrote against `AddNetworkPrefab`, `NetworkVariable<T>` with explicit
+read/write permissions, `[ServerRpc]`/`[ClientRpc]`, and `OnIsServerAuthoritative()`. All are
+stable 2.x API, but if your installed version differs the compile errors will point straight at them.
+
+---
+
+## 5. Sending your buddy a build
+
+**File → Build Settings → Windows → Build.** Make sure `Assets/Scenes/Burninator.unity` is the only
+scene in the list (it should already be there).
+
+Zip the whole output folder — the `.exe` alone won't run, it needs the `_Data` folder beside it.
+
+Bake the prefabs **before** building; they need to be in the build's `Resources`.
+
+One build works for both of you: whoever clicks Host is the host.
+
+---
+
+## 6. What I'd verify first, in order
+
+1. **Single player still works.** Press Play → **Single player**. This path doesn't touch netcode
+   at all, so if it's broken the problem is in my gameplay edits, not the network layer.
+2. **Host alone.** Click **Host** with nobody joining. You should get a normal-looking match with
+   a "HOSTING - 1 player(s)" badge. This proves prefab baking, spawning and the authority gates.
+3. **Two instances on one machine.** Build once, run the `.exe`, and press Play in the editor too.
+   Host in one, Join to `127.0.0.1` in the other. This is the fastest debug loop by far — do this
+   before involving your friend or Tailscale, because it isolates netcode bugs from network bugs.
+4. **Then** add Tailscale and a second machine.
+
+Step 3 is the one that will save you the most time. Almost every bug in this layer will reproduce
+against `127.0.0.1`.
