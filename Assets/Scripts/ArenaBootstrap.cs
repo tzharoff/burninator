@@ -483,6 +483,14 @@ public class ArenaBootstrap : MonoBehaviour
         cam.fieldOfView = 75f;
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = new Color(0.028f, 0.032f, 0.04f);
+
+        // Each machine listens from its locally owned first-person camera. Remote avatars never
+        // build a camera, but a prototype can be launched from an arbitrary scene that still has
+        // Unity's default Main Camera and AudioListener, so silence any pre-existing listeners.
+        foreach (var listener in FindObjectsByType<AudioListener>(
+                     FindObjectsInactive.Include, FindObjectsSortMode.None))
+            listener.enabled = false;
+
         camGo.AddComponent<AudioListener>();
 
         var shake = camGo.AddComponent<SimpleCameraShake>();

@@ -268,10 +268,10 @@ public class NetworkBootstrap : MonoBehaviour
         NetLog.Info("Transport configured. Calling StartClient...");
 
         connectStartedAt = Time.realtimeSinceStartup;
+        State = Screen.Connecting;
 
         if (nm.StartClient())
         {
-            State = Screen.Connecting;
             NetLog.Info("StartClient returned true. Waiting for the host to answer. "
                       + "Silence from here means packets are not arriving - address, firewall or NAT.");
         }
