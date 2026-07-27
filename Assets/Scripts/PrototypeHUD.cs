@@ -185,6 +185,31 @@ public class PrototypeHUD : MonoBehaviour
             timerText = "CLEAR THE REMAINING INFESTATION";
             timerCol = new Color(1f, 0.65f, 0.2f);
         }
+        else if (game.State == GameManager.MatchState.Queen)
+        {
+            var queen = QueenEggController.Instance;
+            if (queen == null)
+            {
+                timerText = "QUEEN SIGNATURE DETECTED";
+            }
+            else if (queen.HasHatched)
+            {
+                timerText = "QUEEN HATCHED — EXTERMINATE";
+                timerCol = new Color(1f, 0.12f, 0.08f);
+            }
+            else
+            {
+                timerText = string.Format("QUEEN HATCHING  {0:0.0}s", queen.TimeToHatch);
+                timerCol = queen.TimeToHatch < 15f
+                    ? new Color(1f, 0.12f, 0.08f)
+                    : new Color(1f, 0.25f, 0.72f);
+            }
+        }
+        else if (game.State == GameManager.MatchState.Transition)
+        {
+            timerText = string.Format("ZONE CLEAN — DESCENDING IN {0:0}", Mathf.CeilToInt(game.TransitionRemaining));
+            timerCol = new Color(0.35f, 1f, 0.65f);
+        }
         else
         {
             int t = Mathf.CeilToInt(game.TimeRemaining);
@@ -197,11 +222,30 @@ public class PrototypeHUD : MonoBehaviour
 
         // Right-hand counters.
         float x = sw - 250f, y = 18f;
-        Rect_(x - 12, y - 8, 244, 92, new Color(0f, 0f, 0f, 0.4f));
-        GUI.Label(new Rect(x, y, 240, 20), "ACTIVE EGGS      " + EggController.Active.Count, label);
-        GUI.Label(new Rect(x, y + 20, 240, 20), "CREATURES        " + CreatureController.Active.Count, label);
-        GUI.Label(new Rect(x, y + 40, 240, 20), "EGGS BURNED      " + game.EggsDestroyed, label);
-        GUI.Label(new Rect(x, y + 60, 240, 20), "EGGS HATCHED     " + game.EggsHatched, label);
+        Rect_(x - 12, y - 8, 244, 112, new Color(0f, 0f, 0f, 0.4f));
+        GUI.Label(new Rect(x, y, 240, 20), "ZONE             " + game.CurrentZone + " / " + game.TotalZones, label);
+        GUI.Label(new Rect(x, y + 20, 240, 20), "ACTIVE EGGS      " + EggController.Active.Count, label);
+        GUI.Label(new Rect(x, y + 40, 240, 20), "CREATURES        " + CreatureController.Active.Count, label);
+        GUI.Label(new Rect(x, y + 60, 240, 20), "EGGS BURNED      " + game.EggsDestroyed, label);
+        GUI.Label(new Rect(x, y + 80, 240, 20), "EGGS HATCHED     " + game.EggsHatched, label);
+
+        if (game.State == GameManager.MatchState.Queen && QueenEggController.Instance != null)
+        {
+            var q = QueenEggController.Instance;
+            float qw = 500f;
+            float qx = sw * 0.5f - qw * 0.5f;
+            float qy = 86f;
+            Color qc = q.IsVulnerable || q.HasHatched
+                ? new Color(1f, 0.34f, 0.08f)
+                : new Color(0.86f, 0.12f, 0.68f);
+            Bar(qx, qy, qw, 20f, q.Health01, qc, "QUEEN", Mathf.CeilToInt(q.Health01 * 100f) + "%");
+            string objective = q.HasHatched
+                ? "SHELL BREACHED — BURN IT DOWN"
+                : (q.IsVulnerable ? "SHELL OPEN — ATTACK NOW"
+                                  : "DESTROY NURSE EGGS  " + q.NursesRemaining + " REMAIN");
+            GUI.Label(new Rect(sw * 0.5f - 260f, qy + 26f, 520f, 24f), objective,
+                      new GUIStyle(center) { normal = { textColor = qc }, fontStyle = FontStyle.Bold });
+        }
 
         // Most urgent egg - the single most useful triage readout.
         if (showMostUrgentEgg)

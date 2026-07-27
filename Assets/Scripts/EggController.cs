@@ -9,7 +9,11 @@ using UnityEngine;
 /// </summary>
 public class EggController : Burnable
 {
+    public enum EggKind { Drone, Skitterer, Tank, Nurse }
     public enum EggState { Incubating, Heating, Burning, Destroyed, Hatched }
+
+    [Header("Variant")]
+    public EggKind kind = EggKind.Drone;
 
     [Header("Incubation")]
     [Tooltip("Seconds until this egg hatches. Set by the spawner at spawn time.")]
@@ -38,6 +42,7 @@ public class EggController : Burnable
     public EggState State { get; private set; } = EggState.Incubating;
     public float Incubation01 => Mathf.Clamp01(incubationTimer / Mathf.Max(0.01f, incubationDuration));
     public float TimeToHatch => Mathf.Max(0f, incubationDuration - incubationTimer);
+    public bool IsNurse => kind == EggKind.Nurse;
 
     float incubationTimer;
     float spawnAnimT;
@@ -114,6 +119,46 @@ public class EggController : Burnable
         burnDuration = burnSeconds;
         burnDamagePerSecond = burnDps;
         health = maxHealth;
+    }
+
+    public void ConfigureVariant(EggKind newKind)
+    {
+        kind = newKind;
+
+        switch (kind)
+        {
+            case EggKind.Skitterer:
+                idleColor = new Color(0.78f, 0.16f, 0.10f);
+                alarmColor = new Color(1f, 0.28f, 0.08f);
+                baseScale = new Vector3(0.46f, 0.92f, 0.46f);
+                pulseHzCalm = 1.8f;
+                pulseHzPanic = 7.5f;
+                gameObject.name = "Skitterer Egg";
+                break;
+            case EggKind.Tank:
+                idleColor = new Color(0.12f, 0.34f, 0.72f);
+                alarmColor = new Color(0.25f, 0.65f, 1f);
+                baseScale = new Vector3(0.82f, 0.92f, 0.82f);
+                pulseHzCalm = 0.55f;
+                pulseHzPanic = 3.2f;
+                gameObject.name = "Tank Egg";
+                break;
+            case EggKind.Nurse:
+                idleColor = new Color(0.66f, 0.18f, 0.78f);
+                alarmColor = new Color(1f, 0.25f, 0.78f);
+                baseScale = new Vector3(0.72f, 1.08f, 0.72f);
+                pulseHzCalm = 1.4f;
+                pulseHzPanic = 6.5f;
+                gameObject.name = "Nurse Egg";
+                break;
+            default:
+                gameObject.name = "Drone Egg";
+                break;
+        }
+
+        if (bodyMat != null) bodyMat.color = idleColor;
+        if (glow != null) glow.color = alarmColor;
+        if (body != null) body.localScale = baseScale;
     }
 
     protected override void BurnableUpdate(float dt)
@@ -256,7 +301,7 @@ public class EggController : Burnable
         SpawnHatchEffects();
 
         if (GameManager.Instance != null)
-            GameManager.Instance.NotifyEggHatched(transform.position + Vector3.up * 0.4f);
+            GameManager.Instance.NotifyEggHatched(transform.position + Vector3.up * 0.4f, kind);
 
         Active.Remove(this);
         DespawnOrDestroy();
@@ -283,6 +328,9 @@ public class EggController : Burnable
 
         if (GameManager.Instance != null)
             GameManager.Instance.NotifyEggDestroyed();
+
+        if (IsNurse && QueenEggController.Instance != null)
+            QueenEggController.Instance.NotifyNurseDestroyed(this);
 
         Active.Remove(this);
         DespawnOrDestroy();

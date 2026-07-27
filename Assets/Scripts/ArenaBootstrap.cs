@@ -125,9 +125,11 @@ public class ArenaBootstrap : MonoBehaviour
     // ---------------------------------------------------------------- MATCH
     [Header("MATCH")]
     [Tooltip("Seconds of containment the player must survive.")]
-    public float matchDuration = 180f;
+    public float matchDuration = 90f;
     [Tooltip("After the timer expires, every remaining egg and creature must also be cleared.")]
     public bool requireCleanupToWin = true;
+    [Tooltip("How many containment zones must be cleared to win the run.")]
+    [Range(1, 10)] public int totalZones = 3;
 
     // ---------------------------------------------------------------- ARENA
     [Header("ARENA")]
@@ -259,6 +261,8 @@ public class ArenaBootstrap : MonoBehaviour
         var game = root.AddComponent<GameManager>();
         game.matchDuration = matchDuration;
         game.requireCleanupToWin = requireCleanupToWin;
+        game.TotalZones = totalZones;
+        game.runtimeRoot = root.transform;
 
         Game = game;
 
@@ -270,6 +274,7 @@ public class ArenaBootstrap : MonoBehaviour
 
         game.spawner = spawner;
         game.creatureFactory = SpawnCreature;
+        game.creatureVariantFactory = SpawnCreatureVariant;
 
         var hudGo = new GameObject("PrototypeHUD");
         hudGo.transform.SetParent(root.transform, false);
@@ -756,6 +761,9 @@ public class ArenaBootstrap : MonoBehaviour
     [HideInInspector] public System.Func<Vector3, CreatureController> networkCreatureFactory;
 
     public CreatureController SpawnCreature(Vector3 position)
+        => SpawnCreatureVariant(position, CreatureController.CreatureKind.Drone);
+
+    public CreatureController SpawnCreatureVariant(Vector3 position, CreatureController.CreatureKind kind)
     {
         if (root == null) return null;
 
@@ -774,8 +782,29 @@ public class ArenaBootstrap : MonoBehaviour
             c = go.AddComponent<CreatureController>();
         }
 
-        c.Configure(creatureHealth, creatureSpeed, creatureDamage, creatureAttackInterval,
-                    creatureIgniteSeconds, creatureBurnDuration, creatureBurnDamagePerSecond);
+        float hp = creatureHealth;
+        float speed = creatureSpeed;
+        float damage = creatureDamage;
+        float ignite = creatureIgniteSeconds;
+
+        if (kind == CreatureController.CreatureKind.Skitterer)
+        {
+            hp *= 0.55f;
+            speed *= 1.75f;
+            damage *= 0.65f;
+            ignite *= 0.55f;
+        }
+        else if (kind == CreatureController.CreatureKind.Tank)
+        {
+            hp *= 2.5f;
+            speed *= 0.58f;
+            damage *= 1.55f;
+            ignite *= 1.55f;
+        }
+
+        c.Configure(hp, speed, damage, creatureAttackInterval,
+                    ignite, creatureBurnDuration, creatureBurnDamagePerSecond);
+        c.ConfigureVariant(kind);
         c.attackRange = creatureAttackRange;
         c.burningSpeedMultiplier = creatureBurningSpeedMultiplier;
 

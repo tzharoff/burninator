@@ -62,6 +62,7 @@ public abstract class Burnable : MonoBehaviour
 
     /// <summary>Point the flamethrower aims its line-of-sight check at.</summary>
     public virtual Vector3 AimPoint => transform.position;
+    protected virtual float IncomingDamageMultiplier => 1f;
 
     protected virtual void Awake()
     {
@@ -83,7 +84,7 @@ public abstract class Burnable : MonoBehaviour
         heat += dt;
 
         // Direct flame damage.
-        health -= damagePerSecond * dt;
+        health -= damagePerSecond * dt * IncomingDamageMultiplier;
 
         if (!IsBurning && heat >= heatToIgnite)
             DoIgnite();
@@ -97,7 +98,7 @@ public abstract class Burnable : MonoBehaviour
     public void ApplyDamage(float amount)
     {
         if (dead || !HasAuthority) return;
-        health -= amount;
+        health -= amount * IncomingDamageMultiplier;
         if (health <= 0f) Kill();
     }
 
@@ -117,7 +118,7 @@ public abstract class Burnable : MonoBehaviour
             if (burnTimer > 0f)
             {
                 burnTimer -= dt;
-                health -= burnDamagePerSecond * dt;
+                health -= burnDamagePerSecond * dt * IncomingDamageMultiplier;
                 if (burnTimer <= 0f) OnBurnedOut();
                 if (health <= 0f) { Kill(); return; }
             }

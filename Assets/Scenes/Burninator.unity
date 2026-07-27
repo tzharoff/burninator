@@ -172,7 +172,7 @@ MonoBehaviour:
   fuelPerSecond: 12
   refillDuration: 2
   grenadeFuelCost: 25
-  grenadeCooldown: 10
+  grenadeCooldown: 4.1
   grenadeFuseTime: 1.6
   grenadeBlastRadius: 5
   grenadeBlastDamage: 120
@@ -212,8 +212,9 @@ MonoBehaviour:
   playerSprintSpeed: 7.2
   mouseSensitivity: 2.2
   jumpHeight: 1
-  matchDuration: 180
+  matchDuration: 90
   requireCleanupToWin: 1
+  totalZones: 3
   arenaHalfSize: 20
   wallHeight: 6
   fuelStationXZ: {x: 11, y: 9}

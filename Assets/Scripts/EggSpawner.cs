@@ -72,6 +72,7 @@ public class EggSpawner : MonoBehaviour
     /// <summary>Cluster points in groups of <see cref="clusterSize"/>, in order. Set by ArenaBootstrap.</summary>
     [HideInInspector] public List<Transform> clusterPoints = new List<Transform>();
     [HideInInspector] public int clusterSize = 3;
+    [HideInInspector] public int currentZone = 1;
 
     float timer;
     float elapsed;
@@ -102,7 +103,7 @@ public class EggSpawner : MonoBehaviour
             int chosen = Random.Range(0, clusterCount);
             for (int i = 0; i < clusterSize && seeded < initialClusterSeed && seeded < initialEggCount; i++)
             {
-                SpawnEggAt(clusterPoints[chosen * clusterSize + i].position);
+                SpawnEggAt(clusterPoints[chosen * clusterSize + i].position, RollKind());
                 seeded++;
             }
         }
@@ -148,10 +149,13 @@ public class EggSpawner : MonoBehaviour
     {
         Transform point = PickSpawnPoint(ignorePlayerDistance);
         if (point == null) return null;
-        return SpawnEggAt(point.position);
+        return SpawnEggAt(point.position, RollKind());
     }
 
     public EggController SpawnEggAt(Vector3 position)
+        => SpawnEggAt(position, RollKind());
+
+    public EggController SpawnEggAt(Vector3 position, EggController.EggKind kind)
     {
         if (!NetState.IsServer) return null;
 
@@ -175,11 +179,33 @@ public class EggSpawner : MonoBehaviour
         }
 
         egg.burningPausesIncubation = burningPausesIncubation;
+        egg.ConfigureVariant(kind);
 
         float scale = Mathf.Lerp(1f, incubationEndScale, Progress01);
         float incubation = Random.Range(incubationMin, incubationMax) * scale;
+        float hp = eggHealth;
+        float ignite = eggIgniteSeconds;
 
-        egg.Configure(incubation, eggHealth, eggIgniteSeconds, eggBurnDuration, eggBurnDamagePerSecond);
+        if (kind == EggController.EggKind.Skitterer)
+        {
+            incubation *= 0.62f;
+            hp *= 0.62f;
+            ignite *= 0.65f;
+        }
+        else if (kind == EggController.EggKind.Tank)
+        {
+            incubation *= 1.35f;
+            hp *= 1.75f;
+            ignite *= 1.45f;
+        }
+        else if (kind == EggController.EggKind.Nurse)
+        {
+            incubation = 999f;
+            hp *= 1.2f;
+            ignite *= 0.9f;
+        }
+
+        egg.Configure(incubation, hp, ignite, eggBurnDuration, eggBurnDamagePerSecond);
 
         // Dust puff so eggs never just blink into existence.
         var puff = ProtoArt.MakeBurst(ProtoArt.DetachedRoot, new Color(0.35f, 0.4f, 0.3f), new Color(0.15f, 0.16f, 0.14f),
@@ -189,6 +215,22 @@ public class EggSpawner : MonoBehaviour
         Destroy(puff.gameObject, 2f);
 
         return egg;
+    }
+
+    EggController.EggKind RollKind()
+    {
+        float r = Random.value;
+        if (currentZone >= 3 && r < 0.22f) return EggController.EggKind.Tank;
+        if (currentZone >= 2 && r < (currentZone >= 3 ? 0.52f : 0.32f))
+            return EggController.EggKind.Skitterer;
+        return EggController.EggKind.Drone;
+    }
+
+    public void BeginZone(int zone)
+    {
+        currentZone = Mathf.Max(1, zone);
+        spawningEnabled = true;
+        ResetRun();
     }
 
     Transform PickSpawnPoint(bool ignorePlayerDistance)
