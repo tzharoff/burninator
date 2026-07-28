@@ -24,6 +24,9 @@ public class GameManager : MonoBehaviour
     public int TotalZones { get; set; } = 3;
     public bool QueenHatched { get; private set; }
     public float TransitionRemaining { get; private set; }
+    public int QueensDestroyed { get; private set; }
+    public int PerfectQueenContainments { get; private set; }
+    public int Score => finalScore >= 0 ? finalScore : CalculateScore();
 
     public int EggsDestroyed { get; private set; }
     public int EggsHatched { get; private set; }
@@ -43,6 +46,8 @@ public class GameManager : MonoBehaviour
     [HideInInspector] public PlayerHealth playerHealth;
     [HideInInspector] public EggSpawner spawner;
     [HideInInspector] public Transform runtimeRoot;
+    int finalScore = -1;
+    bool suppressScoreEvents;
 
     void Awake()
     {
@@ -64,7 +69,8 @@ public class GameManager : MonoBehaviour
     {
         if (IsOver)
         {
-            if (Input.GetKeyDown(KeyCode.R)) Restart();
+            // No keyboard on a dedicated server; NetGame restarts it on a timer instead.
+            if (!NetState.Headless && Input.GetKeyDown(KeyCode.R)) Restart();
             return;
         }
 
@@ -131,6 +137,8 @@ public class GameManager : MonoBehaviour
     public void NotifyQueenDestroyed()
     {
         if (State != MatchState.Queen) return;
+        QueensDestroyed++;
+        if (!QueenHatched) PerfectQueenContainments++;
 
         if (CurrentZone >= TotalZones)
         {
@@ -147,12 +155,14 @@ public class GameManager : MonoBehaviour
 
     void ClearInfestation()
     {
+        suppressScoreEvents = true;
         var copy = new System.Collections.Generic.List<Burnable>(Burnable.All);
         for (int i = 0; i < copy.Count; i++)
         {
             var b = copy[i];
             if (b != null && !b.IsDead && !(b is QueenEggController)) b.Kill();
         }
+        suppressScoreEvents = false;
     }
 
     void BeginNextZone()
@@ -165,19 +175,47 @@ public class GameManager : MonoBehaviour
 
         // A cheap but effective zone shift: the room becomes hotter and more hostile each floor.
         float t = (CurrentZone - 1f) / Mathf.Max(1f, TotalZones - 1f);
-        RenderSettings.ambientLight = Color.Lerp(new Color(0.085f, 0.095f, 0.11f),
-                                                new Color(0.16f, 0.045f, 0.035f), t);
-        RenderSettings.fogColor = Color.Lerp(new Color(0.035f, 0.04f, 0.05f),
-                                             new Color(0.09f, 0.018f, 0.025f), t);
+        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
+        RenderSettings.ambientLight = web
+            ? Color.Lerp(new Color(0.31f, 0.29f, 0.28f), new Color(0.34f, 0.16f, 0.13f), t)
+            : Color.Lerp(new Color(0.085f, 0.095f, 0.11f), new Color(0.16f, 0.045f, 0.035f), t);
+        RenderSettings.fogColor = web
+            ? Color.Lerp(new Color(0.09f, 0.075f, 0.075f), new Color(0.16f, 0.055f, 0.045f), t)
+            : Color.Lerp(new Color(0.035f, 0.04f, 0.05f), new Color(0.09f, 0.018f, 0.025f), t);
     }
 
     void EndMatch(bool won)
     {
         if (IsOver) return;
+        finalScore = CalculateScore();
         State = won ? MatchState.Victory : MatchState.Defeat;
+
+        if (NetState.Headless)
+        {
+            // A dedicated server must never freeze its own clock. Nobody is going to press R, so
+            // the restart is driven by a timer - and that timer runs on the very clock this used
+            // to stop, which deadlocks the process permanently after one match.
+            //
+            // Halting spawning is what the frozen clock was really buying us here; the remaining
+            // creatures idle harmlessly until the Net layer resets the match.
+            if (spawner != null) spawner.spawningEnabled = false;
+            return;
+        }
+
         FirstPersonController.LockCursor(false);
         ProtoAudio.Play2D(won ? ProtoAudio.StingerWin : ProtoAudio.StingerLose, 0.7f);
         Time.timeScale = 0f;
+    }
+
+    int CalculateScore()
+    {
+        int score = EggsDestroyed * 100
+                  + CreaturesKilled * 150
+                  + QueensDestroyed * 2500
+                  + PerfectQueenContainments * 3000
+                  + Mathf.FloorToInt(TimeSurvived * 10f)
+                  - EggsHatched * 200;
+        return Mathf.Max(0, score);
     }
 
     /// <summary>
@@ -199,9 +237,9 @@ public class GameManager : MonoBehaviour
     }
 
     // Counters are server-owned; NetGame replicates them to clients.
-    public void NotifyEggDestroyed() { if (NetState.IsServer) EggsDestroyed++; }
+    public void NotifyEggDestroyed() { if (NetState.IsServer && !suppressScoreEvents) EggsDestroyed++; }
 
-    public void NotifyCreatureKilled() { if (NetState.IsServer) CreaturesKilled++; }
+    public void NotifyCreatureKilled() { if (NetState.IsServer && !suppressScoreEvents) CreaturesKilled++; }
 
     public void NotifyEggHatched(Vector3 position, EggController.EggKind kind = EggController.EggKind.Drone)
     {
@@ -279,6 +317,9 @@ public class GameManager : MonoBehaviour
         CreaturesSpawned = 0;
         CurrentZone = 1;
         QueenHatched = false;
+        QueensDestroyed = 0;
+        PerfectQueenContainments = 0;
+        finalScore = -1;
         Time.timeScale = 1f;
 
         if (spawner != null)
@@ -287,6 +328,6 @@ public class GameManager : MonoBehaviour
             spawner.ResetRun();
         }
 
-        FirstPersonController.LockCursor(true);
+        if (!NetState.Headless) FirstPersonController.LockCursor(true);
     }
 }

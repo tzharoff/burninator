@@ -44,11 +44,28 @@ public class NetworkBootstrap : MonoBehaviour
     bool intendServer;
     float connectStartedAt;
 
+    /// <summary>
+    /// True when this process was launched with -server. A dedicated server has no local player,
+    /// no menu and no output devices; it exists only to simulate the match for its clients.
+    /// </summary>
+    public static bool IsDedicatedServer { get; private set; }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void EnsureExists()
     {
         // Must exist before ArenaBootstrap.Awake so SuppressLocalPlayer can be set in time.
         if (Instance != null) return;
+
+        // Decided before anything builds. Requiring an explicit -server means a plain -batchmode
+        // run - a CI compile, or a client driven from the command line during testing - never
+        // accidentally starts listening. UNITY_SERVER is set by Unity's dedicated-server build
+        // target, so a purpose-built server binary needs no flag at all.
+#if UNITY_SERVER
+        IsDedicatedServer = true;
+#else
+        IsDedicatedServer = HasArg("-server");
+#endif
+        NetState.Headless = IsDedicatedServer;
 
         // Hold the arena back until a mode is chosen. Runs before ArenaBootstrap.Awake.
         ArenaBootstrap.DeferBuild = true;
@@ -56,6 +73,27 @@ public class NetworkBootstrap : MonoBehaviour
         var go = new GameObject("NetworkBootstrap");
         DontDestroyOnLoad(go);
         go.AddComponent<NetworkBootstrap>();
+    }
+
+    // ---------------------------------------------------------------- command line
+
+    static bool HasArg(string name)
+    {
+        var args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length; i++)
+            if (string.Equals(args[i], name, System.StringComparison.OrdinalIgnoreCase)) return true;
+
+        return false;
+    }
+
+    /// <summary>Value following a flag, or null. "-port 7776" style.</summary>
+    static string ArgValue(string name)
+    {
+        var args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+            if (string.Equals(args[i], name, System.StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+
+        return null;
     }
 
     void Awake()
@@ -69,9 +107,32 @@ public class NetworkBootstrap : MonoBehaviour
         NetState.OnlineProvider = () => intendOnline || (nm != null && (nm.IsServer || nm.IsClient));
         NetState.ServerProvider = () => (nm != null && (nm.IsServer || nm.IsClient)) ? nm.IsServer : intendServer;
 
+        string portArg = ArgValue("-port");
+        if (!string.IsNullOrEmpty(portArg) && ushort.TryParse(portArg, out ushort parsed)) port = parsed;
+
         BuildNetworkManager();
-        BuildMenuCamera();
+        if (!NetState.Headless) BuildMenuCamera();
         LoadPrefabs();
+    }
+
+    /// <summary>
+    /// Deliberately Start, not Awake. This component is created before the scene loads, so at Awake
+    /// time ArenaBootstrap.Instance does not exist yet and EnsureArena would silently do nothing.
+    /// </summary>
+    void Start()
+    {
+        if (IsDedicatedServer) { StartDedicatedServer(); return; }
+
+        // Test affordance, not the shipping UX: lets a client be launched straight into a session
+        // from the command line so the lifecycle matrix can be driven without a human clicking.
+        // The real one-button join arrives with the client UX work.
+        string connect = ArgValue("-connect");
+        if (!string.IsNullOrEmpty(connect))
+        {
+            joinAddress = connect;
+            NetLog.Info("-connect " + connect + " - joining without the menu.");
+            StartClient();
+        }
     }
 
     Camera menuCamera;
@@ -105,6 +166,10 @@ public class NetworkBootstrap : MonoBehaviour
 
     void Update()
     {
+        // Camera handover, the log hotkey and the connect timeout all assume a screen and a
+        // keyboard. A dedicated server has neither.
+        if (NetState.Headless) return;
+
         // Hand over the moment the player rig's camera exists.
         if (menuCamera != null && Camera.main != null)
         {
@@ -231,10 +296,8 @@ public class NetworkBootstrap : MonoBehaviour
         if (nm.StartHost())
         {
             State = Screen.InSession;
-
-            // Exactly one match-state replicator for the session.
-            var go = Instantiate(gamePrefab);
-            go.GetComponent<NetworkObject>().Spawn(true);
+            PlayerSlots.Reset();
+            SpawnMatchState();
         }
         else
         {
@@ -281,6 +344,91 @@ public class NetworkBootstrap : MonoBehaviour
             ArenaBootstrap.SuppressLocalPlayer = false;
             Fail("StartClient failed. Check the address and port.");
         }
+    }
+
+    /// <summary>
+    /// Headless entry point, launched as:
+    ///     Spooders.x86_64 -batchmode -nographics -server [-port 7776]
+    ///
+    /// Unlike StartHost there is no local player, no menu and no camera - the process is purely the
+    /// authority. Failures here quit with a non-zero code so a container restart policy can see them
+    /// rather than leaving a live process that will never accept a connection.
+    /// </summary>
+    public void StartDedicatedServer()
+    {
+        if (!prefabsOk)
+        {
+            NetLog.Error("Dedicated server cannot start: " + LastError);
+            Quit(1);
+            return;
+        }
+
+        NetLog.Reset();
+        NetLog.Info("DEDICATED SERVER starting."
+                  + "  version=" + Application.version
+                  + "  unity=" + Application.unityVersion
+                  + "  port=" + port
+                  + "  maxPlayers=" + PlayerSlots.MaxPlayers);
+
+        intendOnline = true;
+        intendServer = true;
+        ArenaBootstrap.SuppressLocalPlayer = true;
+        EnsureArena();
+
+        // Bind every interface. Inside a container 0.0.0.0 is the container's own namespace, not
+        // the host's - what is actually reachable is decided by the published port and the host
+        // firewall, so binding loopback here would just make the server unreachable from outside.
+        transport.SetConnectionData("0.0.0.0", port, "0.0.0.0");
+
+        if (!nm.StartServer())
+        {
+            intendOnline = intendServer = false;
+            NetLog.Error("StartServer failed. Is UDP " + port + " already in use?");
+            Quit(1);
+            return;
+        }
+
+        State = Screen.InSession;
+        PlayerSlots.Reset();
+        SpawnMatchState();
+
+        NetLog.Info("Listening on 0.0.0.0:" + port + ". Waiting for players.");
+    }
+
+    NetworkObject matchState;
+
+    /// <summary>
+    /// Exactly one match-state replicator per session. Guarded because both entry points call it
+    /// and a dedicated server outlives any number of matches.
+    /// </summary>
+    void SpawnMatchState()
+    {
+        if (matchState != null && matchState.IsSpawned) return;
+
+        var go = Instantiate(gamePrefab);
+        matchState = go.GetComponent<NetworkObject>();
+        matchState.Spawn(true);
+    }
+
+    static void Quit(int code)
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit(code);
+#endif
+    }
+
+    /// <summary>
+    /// Give connected clients a real disconnect instead of a timeout when the process goes down.
+    /// Unity runs this for SIGTERM, which is how a container stop arrives.
+    /// </summary>
+    void OnApplicationQuit()
+    {
+        if (nm == null || !(nm.IsServer || nm.IsClient)) return;
+
+        NetLog.Info("Process is shutting down - closing the session.");
+        nm.Shutdown();
     }
 
     /// <summary>Play alone. Nothing networked starts at all.</summary>
@@ -471,6 +619,7 @@ public class NetworkBootstrap : MonoBehaviour
 
     Rect windowRect = new Rect(0f, 0f, 500f, 320f);
     Texture2D px;
+    Font titleFont;
 
     void EnsurePixel()
     {
@@ -478,6 +627,7 @@ public class NetworkBootstrap : MonoBehaviour
         px = new Texture2D(1, 1, TextureFormat.RGBA32, false);
         px.SetPixel(0, 0, Color.white);
         px.Apply();
+        titleFont = Resources.Load<Font>("Spooders/FingerPaint-Regular");
     }
 
     Vector2 logScroll;
@@ -527,6 +677,8 @@ public class NetworkBootstrap : MonoBehaviour
 
     void OnGUI()
     {
+        if (NetState.Headless) return;
+
         EnsurePixel();
 
         // Auto-show while connecting or after a failure; otherwise honour the toggle key.
@@ -565,69 +717,23 @@ public class NetworkBootstrap : MonoBehaviour
         GUILayout.BeginArea(new Rect(windowRect.x + 24f, windowRect.y + 20f,
                                      windowRect.width - 48f, windowRect.height - 40f));
 
-        var title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold };
+        var title = new GUIStyle(GUI.skin.label)
+        {
+            font = titleFont,
+            fontSize = 44,
+            fontStyle = FontStyle.Normal,
+            alignment = TextAnchor.MiddleCenter
+        };
         title.normal.textColor = new Color(1f, 0.6f, 0.25f);
-        GUILayout.Label("BURN BEFORE THEY HATCH", title);
+        GUILayout.Label("SPOODERS", title, GUILayout.Height(62f));
         GUILayout.Space(6f);
 
-        if (State == Screen.Connecting)
-        {
-            float waited = Time.realtimeSinceStartup - connectStartedAt;
-            GUILayout.Label(string.Format("Connecting to {0}:{1} ...  ({2:0}s)", joinAddress, port, waited));
-
-            if (waited > 5f)
-            {
-                var hint = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
-                hint.normal.textColor = new Color(1f, 0.65f, 0.3f);
-                GUILayout.Space(6f);
-                GUILayout.Label("Taking a while. If that address came from 'what is my IP', it is the "
-                              + "host's router rather than their PC and will never answer. Use a "
-                              + "Tailscale 100.x address instead.", hint);
-            }
-
-            GUILayout.Space(8f);
-            if (GUILayout.Button("Cancel", GUILayout.Height(30f))) Disconnect();
-            GUILayout.EndArea();
-            return;
-        }
-
-        if (!prefabsOk)
-        {
-            var warn = new GUIStyle(GUI.skin.label) { wordWrap = true };
-            warn.normal.textColor = new Color(1f, 0.45f, 0.3f);
-            GUILayout.Label(LastError, warn);
-            GUILayout.Space(8f);
-            if (GUILayout.Button("Play Single Player Anyway", GUILayout.Height(34f))) StartSinglePlayer();
-            GUILayout.EndArea();
-            return;
-        }
-
-        if (GUILayout.Button("HOST  (your buddy joins you)", GUILayout.Height(36f))) StartHost();
-
-        DrawAddressHelp();
-        GUILayout.Space(8f);
-
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Host address", GUILayout.Width(96f));
-        joinAddress = GUILayout.TextField(joinAddress ?? "", GUILayout.Width(170f));
-        GUILayout.Label("Port", GUILayout.Width(34f));
-        string portText = GUILayout.TextField(port.ToString(), GUILayout.Width(56f));
-        if (ushort.TryParse(portText, out ushort p)) port = p;
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(6f);
-        if (GUILayout.Button("JOIN", GUILayout.Height(32f))) StartClient();
-
+        var hint = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 12 };
+        hint.normal.textColor = new Color(0.72f, 0.76f, 0.82f);
+        GUILayout.Label("Click PLAY to enable audio and capture the mouse. "
+                      + "Press Esc at any time to release it.", hint);
         GUILayout.Space(12f);
-        if (GUILayout.Button("Single player", GUILayout.Height(28f))) StartSinglePlayer();
-
-        if (State == Screen.Failed && !string.IsNullOrEmpty(LastError))
-        {
-            GUILayout.Space(8f);
-            var err = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 11 };
-            err.normal.textColor = new Color(1f, 0.45f, 0.35f);
-            GUILayout.Label(LastError, err);
-        }
+        if (GUILayout.Button("PLAY", GUILayout.Height(44f))) StartSinglePlayer();
 
         GUILayout.EndArea();
     }
@@ -637,28 +743,7 @@ public class NetworkBootstrap : MonoBehaviour
     /// <summary>Menu height, grown to fit whatever is currently visible.</summary>
     float MeasureMenuHeight()
     {
-        if (State == Screen.Connecting) return 210f;
-        if (!prefabsOk) return 230f;
-
-        float h = 250f;                                   // title, HOST, address row, JOIN, single player
-
-        if (showAddresses)
-        {
-            h += 26f;                                     // the toggle itself
-            int rows = 0;
-            foreach (var e in NetDiagnostics.LocalAddresses())
-            {
-                rows++;
-                if (rows >= 6) break;
-            }
-            h += rows * 18f;
-            if (string.IsNullOrEmpty(NetDiagnostics.BestAddress())) h += 62f;   // the warning block
-        }
-
-        if (State == Screen.Failed && !string.IsNullOrEmpty(LastError))
-            h += 26f + LastError.Split('\n').Length * 26f;
-
-        return h;
+        return 205f;
     }
 
     /// <summary>

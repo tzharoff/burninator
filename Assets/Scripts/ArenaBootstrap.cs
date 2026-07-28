@@ -178,7 +178,7 @@ public class ArenaBootstrap : MonoBehaviour
         // Offline this is false and we build immediately, exactly as before.
         if (DeferBuild)
         {
-            FirstPersonController.LockCursor(false);
+            if (!NetState.Headless) FirstPersonController.LockCursor(false);
             return;
         }
         Build();
@@ -254,9 +254,11 @@ public class ArenaBootstrap : MonoBehaviour
         debris.transform.SetParent(root.transform, false);
         ProtoArt.DetachedRoot = debris.transform;
 
-        ConfigureRendering();
+        // A dedicated server still needs the arena geometry - creatures path around it and the
+        // flame cone raycasts against it - but nothing that exists purely to be looked at.
+        if (!NetState.Headless) ConfigureRendering();
         BuildArena(root.transform);
-        BuildLighting(root.transform);
+        if (!NetState.Headless) BuildLighting(root.transform);
 
         var game = root.AddComponent<GameManager>();
         game.matchDuration = matchDuration;
@@ -276,12 +278,17 @@ public class ArenaBootstrap : MonoBehaviour
         game.creatureFactory = SpawnCreature;
         game.creatureVariantFactory = SpawnCreatureVariant;
 
-        var hudGo = new GameObject("PrototypeHUD");
-        hudGo.transform.SetParent(root.transform, false);
-        var hud = hudGo.AddComponent<PrototypeHUD>();
-        hud.game = game;
-        hud.showDebugHints = showDebugHints;
-        Hud = hud;
+        // No HUD on a dedicated server: there is no screen to draw on, and its OnGUI would run
+        // every frame for nobody. Everything that reads Hud already null-checks it.
+        if (!NetState.Headless)
+        {
+            var hudGo = new GameObject("PrototypeHUD");
+            hudGo.transform.SetParent(root.transform, false);
+            var hud = hudGo.AddComponent<PrototypeHUD>();
+            hud.game = game;
+            hud.showDebugHints = showDebugHints;
+            Hud = hud;
+        }
 
         // Online, the local player arrives as a spawned network object instead, and NetPlayer
         // calls AttachLocalPlayer once it exists.
@@ -339,14 +346,25 @@ public class ArenaBootstrap : MonoBehaviour
 
     void ConfigureRendering()
     {
+        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
+
         // Set in code as well as in the scene file so an empty scene still looks right.
-        QualitySettings.pixelLightCount = 12;
+        QualitySettings.pixelLightCount = web ? 8 : 12;
+        if (web)
+        {
+            QualitySettings.shadows = ShadowQuality.Disable;
+            QualitySettings.antiAliasing = 4;
+        }
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.085f, 0.095f, 0.11f);
+        RenderSettings.ambientLight = web
+            ? new Color(0.31f, 0.29f, 0.28f)
+            : new Color(0.085f, 0.095f, 0.11f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = 0.022f;
-        RenderSettings.fogColor = new Color(0.035f, 0.04f, 0.05f);
+        RenderSettings.fogDensity = web ? 0.008f : 0.022f;
+        RenderSettings.fogColor = web
+            ? new Color(0.09f, 0.075f, 0.075f)
+            : new Color(0.035f, 0.04f, 0.05f);
         RenderSettings.skybox = null;
     }
 
@@ -408,6 +426,7 @@ public class ArenaBootstrap : MonoBehaviour
 
     void BuildLighting(Transform parent)
     {
+        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
         var lights = new GameObject("Lighting");
         lights.transform.SetParent(parent, false);
 
@@ -416,9 +435,9 @@ public class ArenaBootstrap : MonoBehaviour
         sunGo.transform.rotation = Quaternion.Euler(52f, -35f, 0f);
         var sun = sunGo.AddComponent<Light>();
         sun.type = LightType.Directional;
-        sun.color = new Color(0.55f, 0.62f, 0.78f);
-        sun.intensity = 0.30f;                     // deliberately dim: the flame should dominate
-        sun.shadows = LightShadows.Soft;
+        sun.color = web ? new Color(1f, 0.82f, 0.72f) : new Color(0.55f, 0.62f, 0.78f);
+        sun.intensity = web ? 1.05f : 0.30f;
+        sun.shadows = web ? LightShadows.None : LightShadows.Soft;
         sun.shadowStrength = 0.75f;
 
         // A few cold industrial lamps so the arena is navigable but never bright.
@@ -430,10 +449,14 @@ public class ArenaBootstrap : MonoBehaviour
             lgo.transform.localPosition = new Vector3(lamps[i].x, 5.2f, lamps[i].y);
             var l = lgo.AddComponent<Light>();
             l.type = LightType.Point;
-            l.range = 18f;
-            l.intensity = 1.15f;
-            l.color = new Color(0.62f, 0.7f, 0.85f);
+            l.range = web ? 23f : 18f;
+            l.intensity = web ? 2.1f : 1.15f;
+            l.color = web ? new Color(0.8f, 0.72f, 0.68f) : new Color(0.62f, 0.7f, 0.85f);
             l.shadows = LightShadows.None;
+            // Large point lights fall back to per-vertex lighting once WebGL's pixel-light
+            // budget is exceeded. On the two-triangle floor that produces obvious diagonal
+            // bands, so WebGL uses the smooth key + ambient light for the arena instead.
+            l.enabled = !web;
 
             ProtoArt.Prim(PrimitiveType.Cube, "LampHousing", lgo.transform, new Vector3(0f, 0.25f, 0f),
                           new Vector3(0.6f, 0.12f, 0.6f),

@@ -1,4 +1,4 @@
-# Burn Before They Hatch — prototype
+# SPOODERS — prototype
 
 A single-scene Unity 6 prototype for one question: **is it fun to triage a spreading field of
 alien eggs with a flamethrower while the ones you miss hatch and come after you?**
@@ -138,6 +138,24 @@ phase: the shell stays exposed and Tank guards arrive, but the perfect-containme
 low-fuel pulse and dry-tank warning, containment timer, active-egg / creature / destroyed / hatched
 counters, a **"next hatch in X.Xs"** triage readout, crosshair that opens up while firing, damage
 vignette, refuelling prompt, and victory/defeat panels with the full stat breakdown.
+
+**Arcade score.** Eggs, creatures, Queens, perfect pre-hatch containment and survival time award
+points; hatches deduct points. Qualifying runs accept three-letter initials and enter the shared
+Firebase top-10. If Firebase is unreachable, the game falls back to a local `PlayerPrefs` table,
+including in WebGL through the browser's site data.
+
+### WebGL build
+
+Install **WebGL Build Support** for this editor version through Unity Hub, then use
+**Burninator → Build WebGL**. The reproducible build script writes the ignored output to
+`Builds/WebGL`. Browser builds intentionally show only single-player: click **PLAY** to satisfy the
+browser's audio permission and capture the mouse; press `Esc` to release it.
+
+The global board uses the `spider-board` Firebase Realtime Database. Rules are in
+`database.rules.json`: scores are publicly readable, append-only, and schema/range validated.
+Redeploy rule changes with `firebase deploy --only database --project spider-board`. This is
+appropriate prototype protection, not cheat prevention; a competitive release needs trusted
+server-side score calculation or replay validation.
 
 ---
 

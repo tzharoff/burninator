@@ -19,6 +19,15 @@ public static class NetState
     /// <summary>Set by the Net layer. Returns true when this process has authority.</summary>
     public static System.Func<bool> ServerProvider;
 
+    /// <summary>
+    /// True when this process is a dedicated server: no camera, no audio, no HUD, no cursor.
+    ///
+    /// Set by the Net layer before the arena builds. Gameplay code reads it to skip work that only
+    /// makes sense in front of a human - it is deliberately NOT the same question as IsServer, which
+    /// is also true for a host and for single player.
+    /// </summary>
+    public static bool Headless { get; set; }
+
     public static bool IsOnline => OnlineProvider != null && OnlineProvider();
 
     /// <summary>

@@ -297,7 +297,7 @@ public static class ProtoAudio
     /// <summary>One-shot at a world position without needing a pooled source.</summary>
     public static void PlayAt(AudioClip clip, Vector3 pos, float volume = 1f, float pitch = 1f)
     {
-        if (clip == null) return;
+        if (clip == null || NetState.Headless) return;
         var go = new GameObject("OneShot_" + clip.name);
         if (ProtoArt.DetachedRoot != null) go.transform.SetParent(ProtoArt.DetachedRoot, false);
         go.transform.position = pos;
@@ -315,7 +315,7 @@ public static class ProtoAudio
 
     public static void Play2D(AudioClip clip, float volume = 1f, float pitch = 1f)
     {
-        if (clip == null) return;
+        if (clip == null || NetState.Headless) return;
         var go = new GameObject("OneShot2D_" + clip.name);
         if (ProtoArt.DetachedRoot != null) go.transform.SetParent(ProtoArt.DetachedRoot, false);
         var src = go.AddComponent<AudioSource>();
