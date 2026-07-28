@@ -1,51 +1,5 @@
 {
   "database": {
     "rules": "database.rules.json"
-  },
-  "hosting": {
-    "public": "Builds/WebGL",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "headers": [
-      {
-        "source": "**/*.html",
-        "headers": [
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      },
-      {
-        "source": "/Build/*.wasm.unityweb",
-        "headers": [
-          { "key": "Content-Type", "value": "application/wasm" },
-          { "key": "Content-Encoding", "value": "gzip" },
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      },
-      {
-        "source": "/Build/*.js.unityweb",
-        "headers": [
-          { "key": "Content-Type", "value": "application/javascript" },
-          { "key": "Content-Encoding", "value": "gzip" },
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      },
-      {
-        "source": "/Build/*.data.unityweb",
-        "headers": [
-          { "key": "Content-Type", "value": "application/octet-stream" },
-          { "key": "Content-Encoding", "value": "gzip" },
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      },
-      {
-        "source": "/Build/*.loader.js",
-        "headers": [
-          { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-        ]
-      }
-    ]
   }
 }

@@ -105,6 +105,19 @@ public class GameManager : MonoBehaviour
         else if (State == MatchState.Transition)
         {
             TransitionRemaining -= dt;
+
+            // The descent IS the transition. Walking the palette toward the next floor across the
+            // whole window is what makes this read as travelling somewhere; setting it in one frame
+            // at the end just looked like the room blinked.
+            float p = 1f - Mathf.Clamp01(TransitionRemaining / TransitionSeconds);
+            ApplyZoneLook(Mathf.Lerp(ZoneT(CurrentZone), ZoneT(CurrentZone + 1),
+                                     Mathf.SmoothStep(0f, 1f, p)));
+
+            // Sustained rumble that builds as you arrive. SetRumble has to be called every frame -
+            // it is a per-frame maximum, not a latched value.
+            var sh = Shake();
+            if (sh != null) sh.SetRumble(Mathf.Lerp(0.04f, 0.3f, p));
+
             if (TransitionRemaining <= 0f) BeginNextZone();
         }
     }
@@ -147,10 +160,15 @@ public class GameManager : MonoBehaviour
         }
 
         State = MatchState.Transition;
-        TransitionRemaining = 8f;
+        TransitionRemaining = TransitionSeconds;
         ClearInfestation();
         flamethrower?.FillInstantly();
         playerHealth?.Heal(playerHealth.maxHealth * 0.3f);
+
+        // Mark the kill itself, so the descent has a beginning rather than just appearing.
+        ProtoAudio.Play2D(ProtoAudio.StingerWin, 0.65f, 0.85f);
+        var sh = Shake();
+        if (sh != null) sh.Kick(0.55f);
     }
 
     void ClearInfestation()
@@ -165,6 +183,37 @@ public class GameManager : MonoBehaviour
         suppressScoreEvents = false;
     }
 
+    /// <summary>How long the descent between zones lasts.</summary>
+    public const float TransitionSeconds = 8f;
+
+    /// <summary>
+    /// The room gets hotter and more hostile the deeper you go. Kept as functions of the zone
+    /// rather than inline in BeginNextZone so the descent can walk through the same values
+    /// gradually and land exactly where the next floor expects to start.
+    /// </summary>
+    float ZoneT(float zone) => (zone - 1f) / Mathf.Max(1f, TotalZones - 1f);
+
+    static Color ZoneAmbient(float t) =>
+        Color.Lerp(new Color(0.085f, 0.095f, 0.11f), new Color(0.16f, 0.045f, 0.035f), t);
+
+    static Color ZoneFog(float t) =>
+        Color.Lerp(new Color(0.035f, 0.04f, 0.05f), new Color(0.09f, 0.018f, 0.025f), t);
+
+    SimpleCameraShake shake;
+
+    /// <summary>Found lazily: online the camera arrives with the player rig, well after Awake.</summary>
+    SimpleCameraShake Shake()
+    {
+        if (shake == null && Camera.main != null) shake = Camera.main.GetComponent<SimpleCameraShake>();
+        return shake;
+    }
+
+    void ApplyZoneLook(float t)
+    {
+        RenderSettings.ambientLight = ZoneAmbient(t);
+        RenderSettings.fogColor = ZoneFog(t);
+    }
+
     void BeginNextZone()
     {
         CurrentZone++;
@@ -173,15 +222,10 @@ public class GameManager : MonoBehaviour
         TimeRemaining = matchDuration;
         if (spawner != null) spawner.BeginZone(CurrentZone);
 
-        // A cheap but effective zone shift: the room becomes hotter and more hostile each floor.
-        float t = (CurrentZone - 1f) / Mathf.Max(1f, TotalZones - 1f);
-        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
-        RenderSettings.ambientLight = web
-            ? Color.Lerp(new Color(0.31f, 0.29f, 0.28f), new Color(0.34f, 0.16f, 0.13f), t)
-            : Color.Lerp(new Color(0.085f, 0.095f, 0.11f), new Color(0.16f, 0.045f, 0.035f), t);
-        RenderSettings.fogColor = web
-            ? Color.Lerp(new Color(0.09f, 0.075f, 0.075f), new Color(0.16f, 0.055f, 0.045f), t)
-            : Color.Lerp(new Color(0.035f, 0.04f, 0.05f), new Color(0.09f, 0.018f, 0.025f), t);
+        // Land exactly on the new floor's values. The descent has already walked most of the way
+        // here, so this is a no-op in practice - it exists so a skipped or interrupted transition
+        // still ends up correct.
+        ApplyZoneLook(ZoneT(CurrentZone));
     }
 
     void EndMatch(bool won)
@@ -203,6 +247,9 @@ public class GameManager : MonoBehaviour
         }
 
         FirstPersonController.LockCursor(false);
+
+        // Before the stinger, not after - it builds its own source and would otherwise be cut too.
+        ProtoAudio.SilenceAll();
         ProtoAudio.Play2D(won ? ProtoAudio.StingerWin : ProtoAudio.StingerLose, 0.7f);
         Time.timeScale = 0f;
     }
@@ -278,6 +325,11 @@ public class GameManager : MonoBehaviour
         if (!wasOver && IsOver)
         {
             FirstPersonController.LockCursor(false);
+
+            // A joined client never runs EndMatch - it learns the match is over from this snapshot -
+            // so the silencing has to happen here too, or the client alone keeps hearing the flame
+            // loop under the end screen.
+            ProtoAudio.SilenceAll();
             ProtoAudio.Play2D(State == MatchState.Victory ? ProtoAudio.StingerWin : ProtoAudio.StingerLose, 0.7f);
         }
     }

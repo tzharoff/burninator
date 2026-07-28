@@ -313,6 +313,33 @@ public static class ProtoAudio
         Object.Destroy(go, clip.length / Mathf.Max(0.05f, pitch) + 0.15f);
     }
 
+    /// <summary>
+    /// Cut every sound currently playing. Call this when the match ends, before any end-screen
+    /// stinger - that stinger builds its own source and is unaffected.
+    ///
+    /// The end screen sets Time.timeScale = 0, and that is exactly what makes this necessary. The
+    /// flame loop and the refill hiss fade out by lerping their volume with Time.deltaTime, which
+    /// is zero on a stopped clock, so a tank that was firing when you died stays firing forever.
+    /// One-shots are just as stuck: Object.Destroy(go, delay) is on scaled time too, so they never
+    /// reach their own cleanup.
+    ///
+    /// Looping sources are muted rather than stopped, so they resume by themselves once the clock
+    /// runs again - stopping them would leave the flamethrower silent after an online soft reset,
+    /// which does not rebuild the player rig.
+    /// </summary>
+    public static void SilenceAll()
+    {
+        var sources = Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < sources.Length; i++)
+        {
+            var src = sources[i];
+            if (src == null) continue;
+
+            src.volume = 0f;
+            if (!src.loop) src.Stop();
+        }
+    }
+
     public static void Play2D(AudioClip clip, float volume = 1f, float pitch = 1f)
     {
         if (clip == null || NetState.Headless) return;

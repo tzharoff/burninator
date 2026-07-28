@@ -168,11 +168,11 @@ MonoBehaviour:
   flameDamagePerSecond: 40
   flameEdgeMultiplier: 0.6
   flameRangeMultiplier: 0.7
-  fuelCapacity: 100
+  fuelCapacity: 10000
   fuelPerSecond: 12
   refillDuration: 2
-  grenadeFuelCost: 25
-  grenadeCooldown: 4.1
+  grenadeFuelCost: 1
+  grenadeCooldown: 0.7
   grenadeFuseTime: 1.6
   grenadeBlastRadius: 5
   grenadeBlastDamage: 120
@@ -207,6 +207,9 @@ MonoBehaviour:
   creatureBurnDuration: 2
   creatureBurnDamagePerSecond: 20
   creatureBurningSpeedMultiplier: 0.55
+  droneModel: {fileID: 0}
+  droneModelScale: 1
+  droneModelRotation: {x: 0, y: 0, z: 0}
   playerHealth: 100
   playerWalkSpeed: 4.5
   playerSprintSpeed: 7.2

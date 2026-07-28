@@ -141,21 +141,18 @@ vignette, refuelling prompt, and victory/defeat panels with the full stat breakd
 
 **Arcade score.** Eggs, creatures, Queens, perfect pre-hatch containment and survival time award
 points; hatches deduct points. Qualifying runs accept three-letter initials and enter the shared
-Firebase top-10. If Firebase is unreachable, the game falls back to a local `PlayerPrefs` table,
-including in WebGL through the browser's site data.
+Firebase top-10. If Firebase is unreachable, the game falls back to a local `PlayerPrefs` table.
 
-### WebGL build
-
-Install **WebGL Build Support** for this editor version through Unity Hub, then use
-**Burninator → Build WebGL**. The reproducible build script writes the ignored output to
-`Builds/WebGL`. Browser builds intentionally show only single-player: click **PLAY** to satisfy the
-browser's audio permission and capture the mouse; press `Esc` to release it.
+### Global high score board
 
 The global board uses the `spider-board` Firebase Realtime Database. Rules are in
 `database.rules.json`: scores are publicly readable, append-only, and schema/range validated.
 Redeploy rule changes with `firebase deploy --only database --project spider-board`. This is
 appropriate prototype protection, not cheat prevention; a competitive release needs trusted
 server-side score calculation or replay validation.
+
+Only the Realtime Database is used — `firebase.json` carries no hosting config, because the game
+ships as a desktop player rather than in a browser.
 
 ---
 

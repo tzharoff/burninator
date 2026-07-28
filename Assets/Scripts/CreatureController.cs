@@ -166,6 +166,53 @@ public class CreatureController : Burnable
         }
         if (bodyMat != null) bodyMat.color = variantColor;
         if (body != null) body.localScale = baseBodyScale;
+
+        // Drone only for now. Deliberately here rather than in BuildVisuals: Awake runs before the
+        // spawner has said which kind this is, so the primitives are always built first and the
+        // mesh replaces them.
+        var boot = ArenaBootstrap.Instance;
+        if (kind == CreatureKind.Drone && boot != null && boot.droneModel != null)
+            ApplyModel(boot.droneModel, boot.droneModelScale, boot.droneModelRotation);
+    }
+
+    /// <summary>
+    /// Swap the primitive silhouette for an imported mesh, keeping every burn reaction working.
+    /// </summary>
+    void ApplyModel(GameObject modelPrefab, float scale, Vector3 euler)
+    {
+        // Only the parts the mesh stands in for. The glow light, body fire and death burst are
+        // separate children and have to survive.
+        for (int i = transform.childCount - 1; i >= 0; i--)
+        {
+            var child = transform.GetChild(i);
+            if (child.name == "CreatureBody" || child.name == "EyeL"
+                || child.name == "EyeR" || child.name == "Leg")
+                Destroy(child.gameObject);
+        }
+
+        var go = Instantiate(modelPrefab, transform);
+        go.name = "CreatureModel";
+        go.transform.localPosition = Vector3.zero;
+        go.transform.localRotation = Quaternion.Euler(euler);
+        go.transform.localScale = Vector3.one * Mathf.Max(0.01f, scale);
+
+        body = go.transform;
+        baseBodyScale = body.localScale;
+
+        var renderers = go.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0) return;
+
+        // Burn feedback writes colour and emission straight onto bodyMat every frame. The imported
+        // material is shared across every drone in the scene, so writing to it would char the whole
+        // brood the moment one caught fire. Clone it once per creature - that keeps the texture,
+        // unlike pointing bodyMat at a generated material - and hand the clone to every renderer.
+        bodyMat = new Material(renderers[0].sharedMaterial);
+        for (int i = 0; i < renderers.Length; i++) renderers[i].material = bodyMat;
+
+        // The primitive drone was tinted green because it had no texture. Charring lerps from
+        // variantColor toward black, so white keeps the mesh reading as itself until it burns.
+        variantColor = Color.white;
+        bodyMat.color = variantColor;
     }
 
     protected override void BurnableUpdate(float dt)

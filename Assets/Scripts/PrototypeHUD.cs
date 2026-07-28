@@ -223,6 +223,8 @@ public class PrototypeHUD : MonoBehaviour
         var s = new GUIStyle(big) { normal = { textColor = timerCol } };
         GUI.Label(new Rect(sw * 0.5f - 300f, 16f, 600f, 40f), timerText, s);
 
+        if (game.State == GameManager.MatchState.Transition) DrawDescentBanner(sw, sh);
+
         // Right-hand counters.
         float x = sw - 250f, y = 18f;
         Rect_(x - 12, y - 8, 244, 112, new Color(0f, 0f, 0f, 0.4f));
@@ -268,6 +270,40 @@ public class PrototypeHUD : MonoBehaviour
                           new GUIStyle(center) { normal = { textColor = c } });
             }
         }
+    }
+
+    /// <summary>
+    /// Centre-screen callout for the descent. The timer line on its own was too easy to miss: the
+    /// arena is empty at that moment, so nothing else is drawing the eye to tell you what changed.
+    /// </summary>
+    void DrawDescentBanner(float sw, float sh)
+    {
+        float p = 1f - Mathf.Clamp01(game.TransitionRemaining / GameManager.TransitionSeconds);
+
+        // Fade in and back out rather than sitting there for the full eight seconds.
+        float alpha = Mathf.Clamp01(Mathf.Min(p * 5f, (1f - p) * 5f));
+        if (alpha <= 0.01f) return;
+
+        float w = 560f, h = 92f;
+        float x = sw * 0.5f - w * 0.5f, y = sh * 0.4f;
+
+        Rect_(x, y, w, h, new Color(0f, 0f, 0f, 0.45f * alpha));
+
+        var title = new GUIStyle(huge)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            normal = { textColor = new Color(0.35f, 1f, 0.65f, alpha) }
+        };
+        GUI.Label(new Rect(x, y + 8f, w, 44f), "ZONE " + game.CurrentZone + " CLEAR", title);
+
+        var sub = new GUIStyle(label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            normal = { textColor = new Color(0.82f, 0.95f, 0.88f, alpha) }
+        };
+        GUI.Label(new Rect(x, y + 52f, w, 28f),
+                  "DESCENDING TO ZONE " + (game.CurrentZone + 1) + "   ·   "
+                  + Mathf.CeilToInt(game.TransitionRemaining) + "s", sub);
     }
 
     void DrawPrompts(float sw, float sh)

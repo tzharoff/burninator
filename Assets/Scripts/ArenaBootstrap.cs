@@ -113,6 +113,21 @@ public class ArenaBootstrap : MonoBehaviour
     [Tooltip("Speed multiplier while a creature is on fire.")]
     [Range(0.1f, 1f)] public float creatureBurningSpeedMultiplier = 0.55f;
 
+    [Header("CREATURE MODELS (optional)")]
+    [Tooltip("Mesh for the Drone. Drag Assets/Models/spooder.fbx here. Leave empty to keep the " +
+             "primitive silhouette. Skitterer and Tank still use primitives either way.")]
+    public GameObject droneModel;
+
+    [Tooltip("Uniform scale for droneModel. The primitive drone is roughly 1 unit tall and its " +
+             "collider is tuned to that, so start here if the mesh comes in the wrong size.")]
+    public float droneModelScale = 1f;
+
+    [Tooltip("Euler rotation offset for droneModel, in degrees. Y is yaw - use it when the mesh " +
+             "faces the wrong way on the floor. A face-down or on-its-back mesh needs X instead: " +
+             "Blender is Z-up and Unity is Y-up, so an FBX exported from Blender typically wants " +
+             "X = -90. Z is roll.")]
+    public Vector3 droneModelRotation;
+
     // ---------------------------------------------------------------- PLAYER
     [Header("PLAYER")]
     public float playerHealth = 100f;
@@ -346,25 +361,20 @@ public class ArenaBootstrap : MonoBehaviour
 
     void ConfigureRendering()
     {
-        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
+        // Pin everything the look depends on rather than inheriting it from whichever quality
+        // level happens to be active. Switching build target silently changes that level - a round
+        // trip through another platform left the arena rendering wrong with nothing in the project
+        // actually altered - so the arena states its requirements instead of assuming them.
+        QualitySettings.pixelLightCount = 12;
+        QualitySettings.shadows = ShadowQuality.All;
+        QualitySettings.shadowDistance = 150f;
 
-        // Set in code as well as in the scene file so an empty scene still looks right.
-        QualitySettings.pixelLightCount = web ? 8 : 12;
-        if (web)
-        {
-            QualitySettings.shadows = ShadowQuality.Disable;
-            QualitySettings.antiAliasing = 4;
-        }
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = web
-            ? new Color(0.31f, 0.29f, 0.28f)
-            : new Color(0.085f, 0.095f, 0.11f);
+        RenderSettings.ambientLight = new Color(0.085f, 0.095f, 0.11f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = web ? 0.008f : 0.022f;
-        RenderSettings.fogColor = web
-            ? new Color(0.09f, 0.075f, 0.075f)
-            : new Color(0.035f, 0.04f, 0.05f);
+        RenderSettings.fogDensity = 0.022f;
+        RenderSettings.fogColor = new Color(0.035f, 0.04f, 0.05f);
         RenderSettings.skybox = null;
     }
 
@@ -426,7 +436,6 @@ public class ArenaBootstrap : MonoBehaviour
 
     void BuildLighting(Transform parent)
     {
-        bool web = Application.platform == RuntimePlatform.WebGLPlayer;
         var lights = new GameObject("Lighting");
         lights.transform.SetParent(parent, false);
 
@@ -435,9 +444,9 @@ public class ArenaBootstrap : MonoBehaviour
         sunGo.transform.rotation = Quaternion.Euler(52f, -35f, 0f);
         var sun = sunGo.AddComponent<Light>();
         sun.type = LightType.Directional;
-        sun.color = web ? new Color(1f, 0.82f, 0.72f) : new Color(0.55f, 0.62f, 0.78f);
-        sun.intensity = web ? 1.05f : 0.30f;
-        sun.shadows = web ? LightShadows.None : LightShadows.Soft;
+        sun.color = new Color(0.55f, 0.62f, 0.78f);
+        sun.intensity = 0.30f;
+        sun.shadows = LightShadows.Soft;
         sun.shadowStrength = 0.75f;
 
         // A few cold industrial lamps so the arena is navigable but never bright.
@@ -449,14 +458,10 @@ public class ArenaBootstrap : MonoBehaviour
             lgo.transform.localPosition = new Vector3(lamps[i].x, 5.2f, lamps[i].y);
             var l = lgo.AddComponent<Light>();
             l.type = LightType.Point;
-            l.range = web ? 23f : 18f;
-            l.intensity = web ? 2.1f : 1.15f;
-            l.color = web ? new Color(0.8f, 0.72f, 0.68f) : new Color(0.62f, 0.7f, 0.85f);
+            l.range = 18f;
+            l.intensity = 1.15f;
+            l.color = new Color(0.62f, 0.7f, 0.85f);
             l.shadows = LightShadows.None;
-            // Large point lights fall back to per-vertex lighting once WebGL's pixel-light
-            // budget is exceeded. On the two-triangle floor that produces obvious diagonal
-            // bands, so WebGL uses the smooth key + ambient light for the arena instead.
-            l.enabled = !web;
 
             ProtoArt.Prim(PrimitiveType.Cube, "LampHousing", lgo.transform, new Vector3(0f, 0.25f, 0f),
                           new Vector3(0.6f, 0.12f, 0.6f),
