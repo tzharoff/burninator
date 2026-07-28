@@ -1,4 +1,4 @@
-# Burn Before They Hatch — prototype
+# SPOODERS — prototype
 
 A single-scene Unity 6 prototype for one question: **is it fun to triage a spreading field of
 alien eggs with a flamethrower while the ones you miss hatch and come after you?**
@@ -118,13 +118,44 @@ the ring and *not* firing. The pad and pillar pulse green and audibly hiss while
 Fixed spawn points with randomised selection, occupancy checks, and a minimum distance from the player.
 The first three eggs are forced into one tight cluster so the sweep opportunity shows up immediately.
 
-**Match flow.** Survive 180 s, then clear every remaining egg and creature to win. Death at 0 HP loses.
-`R` restarts by tearing down and rebuilding the runtime root — no scene reload, no editor restart.
+**Zone flow.** Survive a 90 s containment shift, then destroy the Queen Egg. Clearing a Queen
+refuels the player, restores 30% health, shifts the arena lighting, and descends to the next zone.
+Clear three zones to win. Death at 0 HP loses. `R` restarts by tearing down and rebuilding the
+runtime root — no scene reload, no editor restart.
+
+**Enemy variants.** Zone 1 establishes the standard Drone. Zone 2 introduces red Skitterer eggs,
+which hatch quickly into fast, fragile attackers. Zone 3 adds blue Tank eggs and slow, durable,
+hard-to-ignite spiders. Egg silhouette, pulse speed, color, incubation, health and hatchling behavior
+all identify the incoming threat before it hatches.
+
+**Final purge.** At the end of each zone a giant Queen Egg appears in the arena centre, normal
+spawning stops, and three purple Nurse Eggs feed its accelerated hatch timer. Destroying every nurse
+opens the Queen shell for a ten-second damage phase. The Queen telegraphs ceiling drops before adding
+typed brood around the room. If its timer completes, the encounter enters a survivable desperation
+phase: the shell stays exposed and Tank guards arrive, but the perfect-containment result is lost.
 
 **HUD.** IMGUI (`OnGUI`), zero assets, no TextMeshPro font dependency. Health bar, fuel bar with a
 low-fuel pulse and dry-tank warning, containment timer, active-egg / creature / destroyed / hatched
 counters, a **"next hatch in X.Xs"** triage readout, crosshair that opens up while firing, damage
 vignette, refuelling prompt, and victory/defeat panels with the full stat breakdown.
+
+**Arcade score.** Eggs, creatures, Queens, perfect pre-hatch containment and survival time award
+points; hatches deduct points. Qualifying runs accept three-letter initials and enter the shared
+Firebase top-10. If Firebase is unreachable, the game falls back to a local `PlayerPrefs` table,
+including in WebGL through the browser's site data.
+
+### WebGL build
+
+Install **WebGL Build Support** for this editor version through Unity Hub, then use
+**Burninator → Build WebGL**. The reproducible build script writes the ignored output to
+`Builds/WebGL`. Browser builds intentionally show only single-player: click **PLAY** to satisfy the
+browser's audio permission and capture the mouse; press `Esc` to release it.
+
+The global board uses the `spider-board` Firebase Realtime Database. Rules are in
+`database.rules.json`: scores are publicly readable, append-only, and schema/range validated.
+Redeploy rule changes with `firebase deploy --only database --project spider-board`. This is
+appropriate prototype protection, not cheat prevention; a competitive release needs trusted
+server-side score calculation or replay validation.
 
 ---
 
@@ -219,7 +250,7 @@ grenade deletes a whole cluster outright — but `25` fuel is two seconds of fla
 longer have, and at `0.6×` a centred blast does `72` to you. The blast radius is a spatial decision,
 not a free button.
 
-**Match** — `180 s` containment, then clear the remainder to win.
+**Run** — three `90 s` containment zones, each followed by a Queen purge.
 
 Note the speed relationship: creatures (3.5) are slower than walking (4.5), so a single one is
 never a crisis — three converging while your tank is dry is. If that reads as too soft, raise

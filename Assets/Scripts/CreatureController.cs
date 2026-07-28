@@ -7,6 +7,10 @@ using UnityEngine;
 /// </summary>
 public class CreatureController : Burnable
 {
+    public enum CreatureKind { Drone, Skitterer, Tank }
+
+    [Header("Variant")]
+    public CreatureKind kind = CreatureKind.Drone;
     [Header("Creature")]
     [Tooltip("Metres per second while chasing.")]
     public float moveSpeed = 3.5f;
@@ -47,6 +51,7 @@ public class CreatureController : Burnable
     float spawnT;
     float hitFlash;
     Vector3 baseBodyScale;
+    Color variantColor = new Color(0.36f, 0.44f, 0.28f);
 
     public override Vector3 AimPoint => body != null ? body.position : transform.position + Vector3.up * 0.55f;
 
@@ -131,6 +136,36 @@ public class CreatureController : Burnable
         burnDuration = burnSeconds;
         burnDamagePerSecond = burnDps;
         health = maxHealth;
+    }
+
+    public void ConfigureVariant(CreatureKind newKind)
+    {
+        kind = newKind;
+        switch (kind)
+        {
+            case CreatureKind.Skitterer:
+                variantColor = new Color(0.72f, 0.12f, 0.08f);
+                baseBodyScale = new Vector3(0.48f, 0.30f, 0.56f);
+                cc.radius = 0.25f;
+                cc.height = 0.72f;
+                cc.center = new Vector3(0f, 0.38f, 0f);
+                gameObject.name = "Skitterer";
+                break;
+            case CreatureKind.Tank:
+                variantColor = new Color(0.10f, 0.28f, 0.62f);
+                baseBodyScale = new Vector3(0.9f, 0.58f, 0.9f);
+                cc.radius = 0.48f;
+                cc.height = 1.25f;
+                cc.center = new Vector3(0f, 0.63f, 0f);
+                gameObject.name = "Tank";
+                break;
+            default:
+                variantColor = new Color(0.36f, 0.44f, 0.28f);
+                gameObject.name = "Drone";
+                break;
+        }
+        if (bodyMat != null) bodyMat.color = variantColor;
+        if (body != null) body.localScale = baseBodyScale;
     }
 
     protected override void BurnableUpdate(float dt)
@@ -266,7 +301,7 @@ public class CreatureController : Burnable
         body.localScale = new Vector3(baseBodyScale.x * scuttle, baseBodyScale.y, baseBodyScale.z / scuttle) * spawn;
 
         float charT = 1f - Health01;
-        bodyMat.color = Color.Lerp(new Color(0.36f, 0.44f, 0.28f), new Color(0.1f, 0.09f, 0.085f), charT);
+        bodyMat.color = Color.Lerp(variantColor, new Color(0.1f, 0.09f, 0.085f), charT);
 
         Color emis = Color.black;
         if (Heat01 > 0f) emis += new Color(1f, 0.45f, 0.06f) * Mathf.Pow(Heat01, 1.3f) * 2.6f;

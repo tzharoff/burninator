@@ -21,6 +21,9 @@ public class PrototypeHUD : MonoBehaviour
     Texture2D px;
     GUIStyle label, big, huge, small, center;
     bool stylesReady;
+    bool scoreEntryPrepared;
+    bool scoreSubmitted;
+    string scoreInitials = "AAA";
 
     void Awake()
     {
@@ -185,6 +188,31 @@ public class PrototypeHUD : MonoBehaviour
             timerText = "CLEAR THE REMAINING INFESTATION";
             timerCol = new Color(1f, 0.65f, 0.2f);
         }
+        else if (game.State == GameManager.MatchState.Queen)
+        {
+            var queen = QueenEggController.Instance;
+            if (queen == null)
+            {
+                timerText = "QUEEN SIGNATURE DETECTED";
+            }
+            else if (queen.HasHatched)
+            {
+                timerText = "QUEEN HATCHED — EXTERMINATE";
+                timerCol = new Color(1f, 0.12f, 0.08f);
+            }
+            else
+            {
+                timerText = string.Format("QUEEN HATCHING  {0:0.0}s", queen.TimeToHatch);
+                timerCol = queen.TimeToHatch < 15f
+                    ? new Color(1f, 0.12f, 0.08f)
+                    : new Color(1f, 0.25f, 0.72f);
+            }
+        }
+        else if (game.State == GameManager.MatchState.Transition)
+        {
+            timerText = string.Format("ZONE CLEAN — DESCENDING IN {0:0}", Mathf.CeilToInt(game.TransitionRemaining));
+            timerCol = new Color(0.35f, 1f, 0.65f);
+        }
         else
         {
             int t = Mathf.CeilToInt(game.TimeRemaining);
@@ -197,11 +225,30 @@ public class PrototypeHUD : MonoBehaviour
 
         // Right-hand counters.
         float x = sw - 250f, y = 18f;
-        Rect_(x - 12, y - 8, 244, 92, new Color(0f, 0f, 0f, 0.4f));
-        GUI.Label(new Rect(x, y, 240, 20), "ACTIVE EGGS      " + EggController.Active.Count, label);
-        GUI.Label(new Rect(x, y + 20, 240, 20), "CREATURES        " + CreatureController.Active.Count, label);
-        GUI.Label(new Rect(x, y + 40, 240, 20), "EGGS BURNED      " + game.EggsDestroyed, label);
-        GUI.Label(new Rect(x, y + 60, 240, 20), "EGGS HATCHED     " + game.EggsHatched, label);
+        Rect_(x - 12, y - 8, 244, 112, new Color(0f, 0f, 0f, 0.4f));
+        GUI.Label(new Rect(x, y, 240, 20), "ZONE             " + game.CurrentZone + " / " + game.TotalZones, label);
+        GUI.Label(new Rect(x, y + 20, 240, 20), "ACTIVE EGGS      " + EggController.Active.Count, label);
+        GUI.Label(new Rect(x, y + 40, 240, 20), "CREATURES        " + CreatureController.Active.Count, label);
+        GUI.Label(new Rect(x, y + 60, 240, 20), "EGGS BURNED      " + game.EggsDestroyed, label);
+        GUI.Label(new Rect(x, y + 80, 240, 20), "EGGS HATCHED     " + game.EggsHatched, label);
+
+        if (game.State == GameManager.MatchState.Queen && QueenEggController.Instance != null)
+        {
+            var q = QueenEggController.Instance;
+            float qw = 500f;
+            float qx = sw * 0.5f - qw * 0.5f;
+            float qy = 86f;
+            Color qc = q.IsVulnerable || q.HasHatched
+                ? new Color(1f, 0.34f, 0.08f)
+                : new Color(0.86f, 0.12f, 0.68f);
+            Bar(qx, qy, qw, 20f, q.Health01, qc, "QUEEN", Mathf.CeilToInt(q.Health01 * 100f) + "%");
+            string objective = q.HasHatched
+                ? "SHELL BREACHED — BURN IT DOWN"
+                : (q.IsVulnerable ? "SHELL OPEN — ATTACK NOW"
+                                  : "DESTROY NURSE EGGS  " + q.NursesRemaining + " REMAIN");
+            GUI.Label(new Rect(sw * 0.5f - 260f, qy + 26f, 520f, 24f), objective,
+                      new GUIStyle(center) { normal = { textColor = qc }, fontStyle = FontStyle.Bold });
+        }
 
         // Most urgent egg - the single most useful triage readout.
         if (showMostUrgentEgg)
@@ -240,9 +287,15 @@ public class PrototypeHUD : MonoBehaviour
     {
         bool won = game.State == GameManager.MatchState.Victory;
 
+        if (!scoreEntryPrepared)
+        {
+            scoreEntryPrepared = true;
+            scoreSubmitted = !HighScoreTable.Qualifies(game.Score);
+        }
+
         Rect_(0, 0, sw, sh, new Color(0.02f, 0.02f, 0.03f, 0.82f));
 
-        float w = 520f, h = 320f;
+        float w = 620f, h = Mathf.Min(620f, sh - 30f);
         float x = sw * 0.5f - w * 0.5f, y = sh * 0.5f - h * 0.5f;
         Rect_(x, y, w, h, new Color(0.07f, 0.07f, 0.085f, 0.96f));
         Rect_(x, y, w, 4f, won ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.9f, 0.25f, 0.15f));
@@ -254,15 +307,57 @@ public class PrototypeHUD : MonoBehaviour
         GUI.Label(new Rect(x, y + 26f, w, 60f),
                   won ? "INFESTATION CONTAINED" : "INFESTATION OVERRAN THE FACILITY", title);
 
-        float ly = y + 108f;
+        float ly = y + 96f;
+        Line(x + 60f, ref ly, w - 120f, "SCORE", game.Score.ToString("N0"));
         Line(x + 60f, ref ly, w - 120f, "Eggs destroyed", game.EggsDestroyed.ToString());
         Line(x + 60f, ref ly, w - 120f, "Eggs hatched", game.EggsHatched.ToString());
         Line(x + 60f, ref ly, w - 120f, "Creatures killed", game.CreaturesKilled.ToString() + " / " + game.CreaturesSpawned);
-        Line(x + 60f, ref ly, w - 120f, "Time survived", string.Format("{0:0.0}s", game.TimeSurvived));
-        Line(x + 60f, ref ly, w - 120f, "Fuel consumed", Mathf.RoundToInt(game.FuelConsumed).ToString());
+        Line(x + 60f, ref ly, w - 120f, "Perfect Queens", game.PerfectQueenContainments.ToString());
 
-        GUI.Label(new Rect(x, y + h - 52f, w, 30f), "Press  R  to restart",
+        if (!scoreSubmitted)
+        {
+            GUI.Label(new Rect(x + 60f, ly + 4f, 230f, 28f), "NEW HIGH SCORE — INITIALS", label);
+            GUI.SetNextControlName("ArcadeInitials");
+            scoreInitials = GUI.TextField(new Rect(x + 305f, ly, 90f, 30f), scoreInitials, 3,
+                                          new GUIStyle(label) { alignment = TextAnchor.MiddleCenter, fontSize = 20 });
+            scoreInitials = (scoreInitials ?? "").ToUpperInvariant();
+            if (GUI.Button(new Rect(x + 410f, ly, 145f, 30f), "ENTER SCORE"))
+            {
+                HighScoreTable.Submit(scoreInitials, game.Score, game.CurrentZone);
+                FirebaseHighScoreTable.Submit(scoreInitials, game.Score, game.CurrentZone);
+                scoreSubmitted = true;
+            }
+            GUI.FocusControl("ArcadeInitials");
+            ly += 42f;
+        }
+
+        DrawHighScores(x + 60f, ly, w - 120f);
+
+        GUI.Label(new Rect(x, y + h - 36f, w, 26f), "Press  R  to restart",
                   new GUIStyle(center) { fontSize = 20, normal = { textColor = new Color(1f, 0.8f, 0.35f) } });
+    }
+
+    void DrawHighScores(float x, float y, float w)
+    {
+        GUI.Label(new Rect(x, y, w, 24f), FirebaseHighScoreTable.Status, label);
+        y += 24f;
+        var entries = FirebaseHighScoreTable.HasGlobalScores
+            ? FirebaseHighScoreTable.Entries
+            : HighScoreTable.Load();
+        if (entries.Count == 0)
+        {
+            GUI.Label(new Rect(x, y, w, 22f), "No scores recorded yet.", small);
+            return;
+        }
+
+        int shown = Mathf.Min(10, entries.Count);
+        for (int i = 0; i < shown; i++)
+        {
+            var e = entries[i];
+            string row = string.Format("{0,2}.   {1}        {2,8:N0}        ZONE {3}",
+                                       i + 1, e.initials, e.score, e.zone);
+            GUI.Label(new Rect(x, y + i * 20f, w, 20f), row, small);
+        }
     }
 
     void Line(float x, ref float y, float w, string k, string v)

@@ -44,6 +44,12 @@ public class NetGame : NetworkBehaviour
     float pushTimer;
     const float PushInterval = 1f / 10f;
 
+    /// <summary>Dedicated server only: how long the end screen stays up before the next match.</summary>
+    const float PostMatchRestartSeconds = 12f;
+
+    float restartTimer = -1f;
+    bool idle;
+
     public override void OnNetworkSpawn()
     {
         NetLog.Info("NetGame spawned  IsServer=" + IsServer + ". Match state will now replicate.");
@@ -80,23 +86,76 @@ public class NetGame : NetworkBehaviour
     {
         var game = GameManager.Instance;
         if (game == null) return;
+        if (!IsServer) return;
 
-        if (IsServer)
+        PushSnapshot(game);
+
+        // A host has a human on the end screen who can press R. A dedicated server does not, so it
+        // has to drive its own lifecycle.
+        if (NetState.Headless) ServerLifecycle(game);
+    }
+
+    void PushSnapshot(GameManager game)
+    {
+        pushTimer -= Time.unscaledDeltaTime;
+        if (pushTimer > 0f) return;
+        pushTimer = PushInterval;
+
+        snapshot.Value = new MatchSnapshot
         {
-            pushTimer -= Time.unscaledDeltaTime;
-            if (pushTimer > 0f) return;
-            pushTimer = PushInterval;
+            state = (byte)game.State,
+            timeRemaining = game.TimeRemaining,
+            timeSurvived = game.TimeSurvived,
+            eggsDestroyed = game.EggsDestroyed,
+            eggsHatched = game.EggsHatched,
+            creaturesKilled = game.CreaturesKilled,
+            creaturesSpawned = game.CreaturesSpawned
+        };
+    }
 
-            snapshot.Value = new MatchSnapshot
+    /// <summary>
+    /// Dedicated-server match lifecycle: reset when the arena empties out, and restart on a timer
+    /// once a match ends.
+    ///
+    /// Every timer here runs on unscaled time deliberately. A frozen clock is one of the states
+    /// this code exists to recover from, so it must not depend on that clock running.
+    /// </summary>
+    void ServerLifecycle(GameManager game)
+    {
+        int clients = NetworkManager != null ? NetworkManager.ConnectedClientsIds.Count : 0;
+
+        if (clients == 0)
+        {
+            // Nobody is here. Reset once and idle, rather than leaving a finished or half-burned
+            // arena for whoever connects next.
+            if (!idle)
             {
-                state = (byte)game.State,
-                timeRemaining = game.TimeRemaining,
-                timeSurvived = game.TimeSurvived,
-                eggsDestroyed = game.EggsDestroyed,
-                eggsHatched = game.EggsHatched,
-                creaturesKilled = game.CreaturesKilled,
-                creaturesSpawned = game.CreaturesSpawned
-            };
+                NetLog.Info("Last player left - resetting to a clean match and idling.");
+                ServerRestartMatch();
+                PlayerSlots.Reset();
+                idle = true;
+                restartTimer = -1f;
+            }
+            return;
+        }
+
+        idle = false;
+
+        if (!game.IsOver) { restartTimer = -1f; return; }
+
+        if (restartTimer < 0f)
+        {
+            restartTimer = PostMatchRestartSeconds;
+            NetLog.Info("Match over - restarting in " + Mathf.RoundToInt(PostMatchRestartSeconds) + "s.");
+        }
+
+        restartTimer -= Time.unscaledDeltaTime;
+
+        if (restartTimer <= 0f)
+        {
+            restartTimer = -1f;
+            NetLog.Info("Restarting match.");
+            ServerRestartMatch();
         }
     }
 
@@ -134,7 +193,7 @@ public class NetGame : NetworkBehaviour
         // Reset and reposition every connected player.
         var players = new List<NetPlayer>(FindObjectsByType<NetPlayer>(FindObjectsSortMode.None));
         for (int i = 0; i < players.Count; i++)
-            players[i].ServerResetForNewMatch(i);
+            players[i].ServerResetForNewMatch();
 
         Time.timeScale = 1f;
         ResumeClientRpc();
