@@ -42,7 +42,12 @@ public class PlayerHealth : MonoBehaviour
     /// <summary>Push replicated health in. Plays local hit feedback when it drops.</summary>
     public void ApplyReplicatedHealth(float newHealth)
     {
-        if (newHealth < Health - 0.01f)
+        // Same rule TakeDamage already follows: feedback belongs to the player sitting at THIS
+        // machine. This path runs for every replicated player, the buddy's avatar included, so
+        // without the gate you hear a full-volume hurt sound and eat a camera kick every time
+        // someone else gets bitten. The health value itself still applies to everyone - that is
+        // the replication - only the noise and the shake are owner-only.
+        if (newHealth < Health - 0.01f && isLocalPlayer)
         {
             DamageFlash = 1f;
             ProtoAudio.Play2D(ProtoAudio.Hurt, 0.55f, Random.Range(0.9f, 1.1f));

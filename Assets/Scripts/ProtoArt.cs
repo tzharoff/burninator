@@ -120,7 +120,14 @@ public static class ProtoArt
     {
         if (m == null || !m.HasProperty("_EmissionColor")) return;
         m.EnableKeyword("_EMISSION");
-        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+
+        // NOT EmissiveIsBlack. That flag is an assertion that this material emits nothing, and the
+        // build pipeline believes it: emission is skipped for GI and the _EMISSION shader variant
+        // is stripped, so every glowing thing here renders unlit in a player while looking correct
+        // in the editor - where nothing is stripped. None keeps the emission rendering and simply
+        // declines to contribute to global illumination, which is what a runtime-lit prototype with
+        // no baked GI actually wants.
+        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
         m.SetColor("_EmissionColor", emission);
     }
 

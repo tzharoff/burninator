@@ -15,18 +15,39 @@ using UnityEngine;
 public static class TestPlayerBuilder
 {
     const string OutputDir = "Builds/DesktopTest";
-    const string AppName = "Spooders.app";
+
+    /// <summary>
+    /// Build for whatever machine is doing the building. Two people on different desktops both need
+    /// a player they can actually launch, and hardcoding one target meant the other got a build that
+    /// would not run.
+    /// </summary>
+    static void TargetForHost(out BuildTarget target, out string appName)
+    {
+#if UNITY_EDITOR_WIN
+        target = BuildTarget.StandaloneWindows64;
+        appName = "Spooders.exe";
+#elif UNITY_EDITOR_OSX
+        target = BuildTarget.StandaloneOSX;
+        appName = "Spooders.app";
+#else
+        target = BuildTarget.StandaloneLinux64;
+        appName = "Spooders";
+#endif
+    }
 
     [MenuItem("Burninator/Build Desktop Test Player")]
     public static void Build()
     {
         Directory.CreateDirectory(OutputDir);
+        TargetForHost(out BuildTarget target, out string appName);
+
+        string outputPath = Path.Combine(OutputDir, appName);
 
         var options = new BuildPlayerOptions
         {
             scenes = new[] { "Assets/Scenes/Burninator.unity" },
-            locationPathName = Path.Combine(OutputDir, AppName),
-            target = BuildTarget.StandaloneOSX,
+            locationPathName = outputPath,
+            target = target,
 
             // Development keeps the full log stream, which is the entire point of the exercise.
             options = BuildOptions.Development
@@ -39,6 +60,6 @@ public static class TestPlayerBuilder
             throw new System.Exception("Desktop test build failed: " + summary.result);
 
         Debug.Log(string.Format("[Burninator] Desktop test player built: {0} ({1:0.0} MB)",
-                                Path.Combine(OutputDir, AppName), summary.totalSize / (1024f * 1024f)));
+                                outputPath, summary.totalSize / (1024f * 1024f)));
     }
 }

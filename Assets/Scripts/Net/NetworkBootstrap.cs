@@ -18,7 +18,9 @@ public class NetworkBootstrap : MonoBehaviour
     [Tooltip("UDP port. Both players must use the same one.")]
     public ushort port = 7777;
 
-    [Tooltip("Address a joining client dials. Your host's Tailscale/ZeroTier IP goes here.")]
+    [Tooltip("Address a joining client dials. Put the VPS's public IP here and every build ships " +
+             "pointing at it - a player never has to be told an address. Overridden by whatever " +
+             "was last typed into the menu, and by -connect on the command line.")]
     public string joinAddress = "127.0.0.1";
 
     [Header("Diagnostics")]
@@ -36,6 +38,11 @@ public class NetworkBootstrap : MonoBehaviour
     public Screen State { get; private set; } = Screen.Menu;
     public string LastError { get; private set; } = "";
 
+    // The server address outlives a session. Retyping a VPS address on every launch is the kind of
+    // friction that stops you testing against the real thing.
+    const string LastAddressKey = "burninator.lastServerAddress";
+    const string LastPortKey    = "burninator.lastServerPort";
+
     NetworkManager nm;
     UnityTransport transport;
     GameObject eggPrefab, creaturePrefab, grenadePrefab, playerPrefab, gamePrefab;
@@ -43,6 +50,9 @@ public class NetworkBootstrap : MonoBehaviour
     bool intendOnline;
     bool intendServer;
     float connectStartedAt;
+
+    /// <summary>Seconds spent connecting, sampled once per frame so IMGUI passes agree.</summary>
+    float connectWaited;
 
     /// <summary>
     /// True when this process was launched with -server. A dedicated server has no local player,
@@ -106,6 +116,16 @@ public class NetworkBootstrap : MonoBehaviour
         // joining client from briefly believing it is the server and spawning its own eggs.
         NetState.OnlineProvider = () => intendOnline || (nm != null && (nm.IsServer || nm.IsClient));
         NetState.ServerProvider = () => (nm != null && (nm.IsServer || nm.IsClient)) ? nm.IsServer : intendServer;
+
+        // Precedence, lowest to highest: the Inspector default (the VPS), whatever was last joined
+        // from the menu, then the command line. A dedicated server ignores all of it and binds
+        // 0.0.0.0 - only -port applies there.
+        if (!NetState.Headless)
+        {
+            joinAddress = PlayerPrefs.GetString(LastAddressKey, joinAddress);
+            int savedPort = PlayerPrefs.GetInt(LastPortKey, port);
+            if (savedPort > 0 && savedPort <= ushort.MaxValue) port = (ushort)savedPort;
+        }
 
         string portArg = ArgValue("-port");
         if (!string.IsNullOrEmpty(portArg) && ushort.TryParse(portArg, out ushort parsed)) port = parsed;
@@ -188,17 +208,35 @@ public class NetworkBootstrap : MonoBehaviour
             }
         }
 
+        // Cached once per frame. OnGUI runs several times per frame (Layout, then Repaint) and
+        // MUST issue an identical set of controls each time; deriving this inside OnGUI let the
+        // 5-second branch flip between the two passes, which throws "Getting control 4's position
+        // in a group with only 4 controls".
+        connectWaited = Time.realtimeSinceStartup - connectStartedAt;
+
+        // Ask the NetworkManager whether we are in, rather than inferring it from the id handed to
+        // OnClientConnectedCallback. NGO delivers that callback for OTHER clients too - joining a
+        // running host, the first one to arrive is the host's id, not ours - so matching against
+        // LocalClientId there silently misses the real "we are connected" moment. This has to come
+        // before the timeout below or a live session can still be torn down on the same frame.
+        if (State == Screen.Connecting && nm != null && nm.IsConnectedClient)
+        {
+            State = Screen.InSession;
+            NetLog.Info("Connected and in session (local id " + nm.LocalClientId + ").");
+        }
+
         // Do not sit on "Connecting" forever. Surface a diagnosis instead.
         if (State == Screen.Connecting && connectTimeoutSeconds > 0f)
         {
-            float waited = Time.realtimeSinceStartup - connectStartedAt;
+            float waited = connectWaited;
             if (waited >= connectTimeoutSeconds)
             {
                 NetLog.Error(string.Format("Timed out after {0:0}s with no reply from {1}:{2}.",
                                            waited, joinAddress, port));
                 NetLog.Error("Nothing came back at all, which means the packets are not reaching a "
-                           + "listening host. In order of likelihood: wrong address, host firewall, "
-                           + "host not actually hosting, or NAT with no port forward.");
+                           + "listening server. In order of likelihood: the server process is not "
+                           + "running, the VPS firewall or cloud security group is not allowing "
+                           + "inbound UDP " + port + ", or the address is wrong.");
 
                 if (nm != null && (nm.IsClient || nm.IsServer)) nm.Shutdown();
                 intendOnline = intendServer = false;
@@ -500,16 +538,15 @@ public class NetworkBootstrap : MonoBehaviour
             NetLog.Warn("Target ends in .0, which is unusual for a host address. Worth "
                       + "double-checking you were not sent a network address by mistake.");
 
-        // Is this even a mesh-VPN address?
-        if (!(a == 100 && b >= 64 && b <= 127) && a != 25 && a != 26 && a != 127)
-        {
-            if (a == 192 || a == 10 || (a == 172 && b >= 16 && b <= 31))
-                NetLog.Warn("Target is a private LAN address. That only works if you are on the "
-                          + "same physical network as the host.");
-            else
-                NetLog.Warn("Target is not a Tailscale/ZeroTier/Radmin address. If this came from "
-                          + "'what is my IP' it is the host's router and will never answer.");
-        }
+        // A plain public address is the NORMAL case now: the server lives on a VPS with a fixed
+        // routable IP and no NAT in front of it. This used to warn about exactly that, back when
+        // the only host was someone's home PC behind a router. Only the non-routable ranges are
+        // worth a word now.
+        if (a == 192 || a == 10 || (a == 172 && b >= 16 && b <= 31))
+            NetLog.Warn("Target is a private LAN address. That only reaches a server on the same "
+                      + "physical network - it is not the VPS.");
+        else if ((a == 100 && b >= 64 && b <= 127) || a == 25 || a == 26)
+            NetLog.Info("Target is a mesh-VPN address. Both machines need the VPN connected.");
 
         // Same-machine sanity check.
         foreach (var e in NetDiagnostics.LocalAddresses())
@@ -536,7 +573,9 @@ public class NetworkBootstrap : MonoBehaviour
         NetLog.Info("OnClientConnected  id=" + clientId
                   + "  (local=" + (nm != null ? nm.LocalClientId : 0) + ")");
 
-        if (nm.IsClient && clientId == nm.LocalClientId)
+        // Belt and braces: this fires for other clients as well as for us, so it is not a reliable
+        // arrival signal on its own. Update() polls IsConnectedClient for the authoritative answer.
+        if (nm.IsClient && nm.IsConnectedClient)
         {
             State = Screen.InSession;
             NetLog.Info("Connected. Waiting for the host to spawn our player object.");
@@ -557,11 +596,11 @@ public class NetworkBootstrap : MonoBehaviour
         // No reason means nothing ever answered - a timeout, not a refusal. Spell out the usual
         // culprits, because "disconnected" on its own tells the player nothing actionable.
         Fail("Could not reach " + joinAddress + ":" + port + ".\n"
-           + "1. If that is a public 'what is my IP' address, it will never work - it is the "
-           + "host's router, not their PC. Both of you install Tailscale and use their 100.x address.\n"
-           + "2. If it is a 100.x address, check the host's Windows Firewall is allowing this app "
-           + "on UDP " + port + ".\n"
-           + "3. Check the host actually clicked HOST and is still sitting on that screen.");
+           + "1. Check the server is running on the VPS.\n"
+           + "2. Check the VPS allows inbound UDP " + port + " - both the OS firewall and the "
+           + "provider's security group, which are two separate things.\n"
+           + "3. Check the address and port match what the server is bound to.\n"
+           + "Press " + logToggleKey + " for the full log.");
     }
 
     // ---------------------------------------------------------------- spawning helpers
@@ -705,6 +744,17 @@ public class NetworkBootstrap : MonoBehaviour
         if (wantLog) DrawLogOverlay();
     }
 
+    // Layout constants. Named because MeasureMenuHeight has to agree with what DrawMenu actually
+    // draws - when the two drift the bottom button silently falls off the panel, which is exactly
+    // the bug the measured height exists to prevent.
+    const float MenuPadding  = 40f;   // BeginArea inset, top + bottom
+    const float TitleHeight  = 62f;
+    const float ToggleRow    = 26f;
+    const float AddressRow   = 30f;
+    const float JoinButton   = 40f;
+    const float HostButton   = 34f;
+    const float SingleButton = 30f;
+
     void DrawMenu(bool logVisible)
     {
         float sw = UnityEngine.Screen.width, sh = UnityEngine.Screen.height;
@@ -725,7 +775,7 @@ public class NetworkBootstrap : MonoBehaviour
         GUI.color = Color.white;
 
         GUILayout.BeginArea(new Rect(windowRect.x + 24f, windowRect.y + 20f,
-                                     windowRect.width - 48f, windowRect.height - 40f));
+                                     windowRect.width - 48f, windowRect.height - MenuPadding));
 
         var title = new GUIStyle(GUI.skin.label)
         {
@@ -735,35 +785,120 @@ public class NetworkBootstrap : MonoBehaviour
             alignment = TextAnchor.MiddleCenter
         };
         title.normal.textColor = new Color(1f, 0.6f, 0.25f);
-        GUILayout.Label("SPOODERS", title, GUILayout.Height(62f));
-        GUILayout.Space(6f);
+        GUILayout.Label("SPOODERS", title, GUILayout.Height(TitleHeight));
 
-        var hint = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 12 };
-        hint.normal.textColor = new Color(0.72f, 0.76f, 0.82f);
-        GUILayout.Label("Click PLAY to enable audio and capture the mouse. "
-                      + "Press Esc at any time to release it.", hint);
-        GUILayout.Space(12f);
-        if (GUILayout.Button("PLAY", GUILayout.Height(44f))) StartSinglePlayer();
+        if (State == Screen.Connecting) { DrawConnecting(); GUILayout.EndArea(); return; }
+        if (!prefabsOk)                 { DrawPrefabsMissing(); GUILayout.EndArea(); return; }
+
+        // Joining a server is the primary path now that the match runs on a VPS. Hosting is still
+        // here because a listen server is by far the fastest way to test a change without a deploy.
+        GUILayout.Space(4f);
+
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Server", GUILayout.Width(52f));
+        joinAddress = GUILayout.TextField(joinAddress ?? "", GUILayout.Width(214f));
+        GUILayout.Label("Port", GUILayout.Width(34f));
+        string portText = GUILayout.TextField(port.ToString(), GUILayout.Width(56f));
+        if (ushort.TryParse(portText, out ushort p)) port = p;
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(6f);
+        if (GUILayout.Button("JOIN SERVER", GUILayout.Height(JoinButton)))
+        {
+            // Remember it, so joining the VPS is not a retype every launch.
+            PlayerPrefs.SetString(LastAddressKey, joinAddress ?? "");
+            PlayerPrefs.SetInt(LastPortKey, port);
+            PlayerPrefs.Save();
+            StartClient();
+        }
+
+        GUILayout.Space(10f);
+        if (GUILayout.Button("HOST HERE  (others join you)", GUILayout.Height(HostButton))) StartHost();
+
+        DrawAddressHelp();
+
+        GUILayout.Space(10f);
+        if (GUILayout.Button("Single player", GUILayout.Height(SingleButton))) StartSinglePlayer();
+
+        if (State == Screen.Failed && !string.IsNullOrEmpty(LastError))
+        {
+            GUILayout.Space(8f);
+            var err = new GUIStyle(GUI.skin.label) { wordWrap = true, fontSize = 11 };
+            err.normal.textColor = new Color(1f, 0.45f, 0.35f);
+            GUILayout.Label(LastError, err);
+        }
 
         GUILayout.EndArea();
     }
 
-    bool showAddresses = true;
+    void DrawConnecting()
+    {
+        // connectWaited is sampled once per frame in Update - see the note there. Do not recompute
+        // it here; Layout and Repaint would disagree and IMGUI would throw.
+        float waited = connectWaited;
+        GUILayout.Label(string.Format("Connecting to {0}:{1} ...  ({2:0}s)", joinAddress, port, waited));
+
+        if (waited > 5f)
+        {
+            var hint = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
+            hint.normal.textColor = new Color(1f, 0.65f, 0.3f);
+            GUILayout.Space(6f);
+            GUILayout.Label("Taking a while. Check the server is actually up and that UDP " + port
+                          + " is open on it. Press " + logToggleKey + " for the full log.", hint);
+        }
+
+        GUILayout.Space(8f);
+        if (GUILayout.Button("Cancel", GUILayout.Height(30f))) Disconnect();
+    }
+
+    void DrawPrefabsMissing()
+    {
+        var warn = new GUIStyle(GUI.skin.label) { wordWrap = true };
+        warn.normal.textColor = new Color(1f, 0.45f, 0.3f);
+        GUILayout.Label(LastError, warn);
+        GUILayout.Space(8f);
+        if (GUILayout.Button("Play Single Player Anyway", GUILayout.Height(34f))) StartSinglePlayer();
+    }
+
+    bool showAddresses;
 
     /// <summary>Menu height, grown to fit whatever is currently visible.</summary>
     float MeasureMenuHeight()
     {
-        return 205f;
+        float h = MenuPadding + TitleHeight;
+
+        if (State == Screen.Connecting) return h + 120f;
+        if (!prefabsOk)                 return h + 130f;
+
+        h += 4f + AddressRow + 6f + JoinButton + 10f + HostButton + 10f + SingleButton;
+        h += ToggleRow;                                   // the address-help toggle is always drawn
+
+        if (showAddresses)
+        {
+            int rows = 0;
+            foreach (var e in NetDiagnostics.LocalAddresses())
+            {
+                rows++;
+                if (rows >= 6) break;
+            }
+            h += rows * 18f;
+            if (string.IsNullOrEmpty(NetDiagnostics.BestAddress())) h += 62f;   // the warning block
+        }
+
+        if (State == Screen.Failed && !string.IsNullOrEmpty(LastError))
+            h += 8f + LastError.Split('\n').Length * 26f;
+
+        return h;
     }
 
     /// <summary>
-    /// Spells out exactly which address to send. The number one cause of "he couldn't connect" is
-    /// sending the public what-is-my-ip address, which is the router, not this PC.
+    /// Which of this machine's addresses someone else can actually dial. Only matters when hosting
+    /// here - joining a VPS you type its public address in directly - so it starts collapsed.
     /// </summary>
     void DrawAddressHelp()
     {
         GUILayout.Space(6f);
-        showAddresses = GUILayout.Toggle(showAddresses, "  Which address do I send him?");
+        showAddresses = GUILayout.Toggle(showAddresses, "  Hosting? Which address do I send them?");
         if (!showAddresses) return;
 
         var good = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold };
@@ -811,8 +946,8 @@ public class NetworkBootstrap : MonoBehaviour
         {
             string best = NetDiagnostics.BestAddress();
             string line = string.IsNullOrEmpty(best)
-                ? "Waiting for player 2  -  no Tailscale address found (see Which address do I send him?)"
-                : "Waiting for player 2  -  have him join  " + best + ":" + port;
+                ? "Waiting for players  -  no reachable address found (see the menu's address helper)"
+                : "Waiting for players  -  have them join  " + best + ":" + port;
 
             var s2 = new GUIStyle(GUI.skin.label) { fontSize = 12 };
             s2.normal.textColor = string.IsNullOrEmpty(best)
