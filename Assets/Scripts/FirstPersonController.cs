@@ -66,6 +66,7 @@ public class FirstPersonController : MonoBehaviour
 
     public bool IsSprinting { get; private set; }
     public static bool CursorLocked { get; private set; }
+    public static bool CursorCaptureBlocked { get; set; }
 
     void Awake()
     {
@@ -78,6 +79,7 @@ public class FirstPersonController : MonoBehaviour
 
     public static void LockCursor(bool locked)
     {
+        if (locked && CursorCaptureBlocked) locked = false;
         CursorLocked = locked;
         Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible = !locked;
@@ -99,6 +101,12 @@ public class FirstPersonController : MonoBehaviour
 
     void HandleCursor()
     {
+        if (CursorCaptureBlocked)
+        {
+            if (CursorLocked) LockCursor(false);
+            return;
+        }
+
         if (Input.GetKeyDown(KeyCode.Escape))
             LockCursor(!CursorLocked);
 

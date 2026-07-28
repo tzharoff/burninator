@@ -112,7 +112,16 @@ public class NetworkBootstrap : MonoBehaviour
             menuCamera = null;
         }
 
-        if (Input.GetKeyDown(logToggleKey)) showLog = !showLog;
+        if (Input.GetKeyDown(logToggleKey))
+        {
+            showLog = !showLog;
+
+            if (State == Screen.InSession)
+            {
+                FirstPersonController.CursorCaptureBlocked = showLog;
+                FirstPersonController.LockCursor(!showLog);
+            }
+        }
 
         // Do not sit on "Connecting" forever. Surface a diagnosis instead.
         if (State == Screen.Connecting && connectTimeoutSeconds > 0f)
@@ -140,6 +149,7 @@ public class NetworkBootstrap : MonoBehaviour
     void OnDestroy()
     {
         if (Instance != this) return;
+        FirstPersonController.CursorCaptureBlocked = false;
         Instance = null;
         NetState.OnlineProvider = null;
         NetState.ServerProvider = null;
